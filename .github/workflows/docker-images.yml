@@ -231,7 +231,7 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/qdjob-tcap-shim:${{ github.ref_name }}
             ```
 
-            工作流会将 GHCR 软件包设置为公开，便于匿名拉取镜像。
+            GHCR 软件包已公开，可匿名拉取这些镜像。
           generate_release_notes: true
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}
