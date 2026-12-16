@@ -1,0 +1,8 @@
+**
+!QDjob_editor/manage_profiles.py
+!QDjob_editor/versions.json
+!QDjob_editor/core/__init__.py
+!QDjob_editor/core/profiles.py
+!QDjob_editor/core/web_config.py
+!QDjob_editor/runtime/__init__.py
+!QDjob_editor/runtime/local_files.py

@@ -1,0 +1,24 @@
+# 配合 compose.manage.yml 使用，只挂载服务器上三个受信任的组件文件。
+# 需要 MANAGE_PACKAGES=online 或 offline；locked 仅含基础网页依赖，构建会直接拒绝手机依赖。
+services:
+  web:
+    image: ${MANAGE_PHONE_IMAGE:-qdjob-manage-phone:0.1.0}
+    build:
+      args:
+        MANAGE_REQUIREMENTS: requirements-manage-phone.txt
+    volumes:
+      - type: bind
+        source: ${MANAGE_PHONE_DIR:?请指定服务器组件目录}/Login.py
+        target: /opt/manage/core/Login.py
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${MANAGE_PHONE_DIR:?请指定服务器组件目录}/enctrypt_qidian.py
+        target: /opt/manage/core/enctrypt_qidian.py
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${MANAGE_PHONE_DIR:?请指定服务器组件目录}/login_data.json
+        target: /opt/manage/core/login_data.json
+        read_only: true
+        bind: {create_host_path: false}

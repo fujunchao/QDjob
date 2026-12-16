@@ -1,0 +1,77 @@
+# 二开真实执行器镜像：候选端监督进程 + 二开真实 QDjob 源码。
+# 与 Dockerfile.execution（模拟镜像）互相独立。真实入口 main.py 直接走 MainApp().run()，
+# 不启动原 WebUI，也不启动内部调度线程；何时调度只由 execution_service 的交接状态决定。
+ARG PYTHON_BASE=python:3.13-slim
+FROM ${PYTHON_BASE}
+
+WORKDIR /opt/execution
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    TZ=Asia/Shanghai
+
+# manifest 中展示的二开执行器版本；可在构建时用 --build-arg 覆盖。
+ARG QDJOB_VERSION=v1.4.6-secondary
+# 默认使用官方 PyPI；受限网络可在构建时覆盖为镜像源。
+ARG PIP_INDEX_URL=https://pypi.org/simple
+
+# requests==2.31.0 / pycryptodome==3.20.0 及锁定的传递依赖（CPython 3.13 manylinux 轮子）。
+COPY requirements-execution-real.txt ./
+RUN python -m pip install --no-cache-dir --disable-pip-version-check \
+        --index-url "${PIP_INDEX_URL}" -r requirements-execution-real.txt \
+    && python -I -B -c "import requests, Crypto; from Crypto.Cipher import AES, DES, DES3; from Crypto.Hash import MD2, MD4, MD5; from Crypto.Util.Padding import pad, unpad; assert requests.__version__ == '2.31.0'; assert Crypto.__version__ == '3.20.0'"
+
+# 候选端监督进程运行文件，与 Dockerfile.execution 的白名单等价，另加 runtime/runner.py。
+COPY QDjob_editor/execution_service.py ./
+COPY QDjob_editor/runtime/__init__.py \
+     QDjob_editor/runtime/cron_rules.py \
+     QDjob_editor/runtime/execution.py \
+     QDjob_editor/runtime/handover.py \
+     QDjob_editor/runtime/execution_status.py \
+     QDjob_editor/runtime/service_control.py \
+     QDjob_editor/runtime/local_files.py \
+     QDjob_editor/runtime/simulator.py \
+     QDjob_editor/runtime/runner.py \
+     ./runtime/
+COPY qdjob_config_file.py /opt/qdjob/
+
+# 二开真实 QDjob 运行文件（8 个白名单文件）。不含 simulation.py、requirements.txt 或闭源客户端。
+COPY QDjob/__init__.py QDjob/main.py QDjob/QDjob.py QDjob/Captcha.py \
+     QDjob/enctrypt_qidian.py QDjob/logger.py QDjob/push.py QDjob/task_processor.py \
+     /opt/qdjob/QDjob/
+
+RUN chmod 0555 /opt/execution/runtime /opt/qdjob /opt/qdjob/QDjob \
+    && chmod 0444 execution_service.py runtime/*.py /opt/qdjob/QDjob/*.py \
+    && mkdir -p /app /etc/qdjob
+
+# 基础镜像自带 tzdata；与现有模拟执行镜像保持同样的时区断言。
+RUN python -I -B -c "import time; assert time.strftime('%z') == '+0800', time.strftime('%z')"
+
+# 真实源码导入冒烟：隔离解释器只加入制品目录，确认源码与 requests/Crypto 可用。
+# 导入会在 cwd 创建 logs/ 与 temp/，所以放在 /tmp 并立即清理。
+RUN cd /tmp \
+    && python -I -B -X utf8 -c "import sys; sys.path[:0]=['/opt/qdjob','/opt/qdjob/QDjob']; import QDjob.QDjob, Captcha, enctrypt_qidian, push, logger, task_processor; print('QDjob', QDjob.QDjob.__version__)" \
+    && rm -rf /tmp/logs /tmp/temp
+
+# 与运行期完全相同的 argv：只验证 --help 的参数解析（不读 config.json、不联网）。
+RUN ["/usr/local/bin/python", "-I", "-B", "-X", "utf8", "/opt/qdjob/QDjob/main.py", "--help"]
+
+# 制品不能带 __pycache__ / *.pyc，否则会进入摘要并在运行期引起摘要漂移。
+RUN test -z "$(find /opt/qdjob /opt/execution -name '__pycache__' -print -o -name '*.pyc' -print)"
+
+# 构建期固定 runner manifest 与源码摘要（运行期 load_runner 会再次校验，不符即拒绝启动）。
+RUN python -I -B /opt/execution/runtime/runner.py manifest \
+        --artifact-root /opt/qdjob \
+        --cwd /app \
+        --version "${QDJOB_VERSION}" \
+        --argv '["/usr/local/bin/python","-I","-B","-X","utf8","/opt/qdjob/QDjob/main.py"]' \
+        --env QDJOB_TCAP_BASE=https://127.0.0.1 \
+        --env REQUESTS_CA_BUNDLE=/certs/ca-bundle.pem \
+        --output /etc/qdjob/runner.json
+
+# 用运行期同一个 loader 复核 manifest（此时仍是 root 的构建期，/app 可写）。
+RUN python -I -B -c "import sys; sys.path.insert(0, '/opt/execution/runtime'); import runner; spec = runner.load_runner('/etc/qdjob/runner.json'); assert list(spec.argv) == ['/usr/local/bin/python', '-I', '-B', '-X', 'utf8', '/opt/qdjob/QDjob/main.py']; print('runner manifest OK:', spec.version, spec.artifact_sha256[:12])"
+
+USER 1000:1000
+
+ENTRYPOINT ["python", "execution_service.py"]

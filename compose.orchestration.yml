@@ -1,0 +1,40 @@
+name: qdjob-orchestration
+
+# 仅在隔离项目中启用档案模拟。采集器的输入固定为本项目的模拟日志。
+x-switches: &switches
+  type: bind
+  source: ${ORCHESTRATION_DATA:?请指定演练数据目录}/switches
+  target: /switches
+  bind: {create_host_path: false}
+
+services:
+  manager:
+    extends: {file: compose.manage.yml, service: web}
+    image: ${ORCHESTRATION_PREFIX:-qdjob-orchestration}-manage:0.2.0
+    environment:
+      QDJOB_MANAGE_PASSWORD: ""
+      QDJOB_SIMULATION_DIR: /switches
+    volumes:
+      - *switches
+  executor:
+    extends: {file: compose.observer.yml, service: executor}
+    image: ${ORCHESTRATION_PREFIX:-qdjob-orchestration}-execution:0.2.0
+    command: [serve, --simulate-profiles, /switches, --workdir, /state, --legacy-dir, /plan, --expected-cron, "${EXECUTION_CRON:-23 8 * * *}"]
+    volumes:
+      - <<: *switches
+        read_only: true
+  collector:
+    extends: {file: compose.observer.yml, service: collector}
+    image: ${ORCHESTRATION_PREFIX:-qdjob-orchestration}-reports:0.2.0
+    build:
+      args:
+        REPORT_PACKAGES: ${REPORT_PACKAGES:-online}
+    volumes:
+      - type: bind
+        source: ${EXECUTION_DATA:?请指定独立执行目录}/state/logs
+        target: /input
+        read_only: true
+        bind: {create_host_path: false}
+  web:
+    extends: {file: compose.observer.yml, service: web}
+    image: ${ORCHESTRATION_PREFIX:-qdjob-orchestration}-reports:0.2.0

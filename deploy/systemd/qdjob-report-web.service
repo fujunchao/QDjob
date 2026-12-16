@@ -1,0 +1,30 @@
+[Unit]
+Description=QDjob 只读报告网页
+Wants=qdjob-report-collector.service
+After=qdjob-report-collector.service
+
+[Service]
+Type=simple
+User=qdjob-reports
+Group=qdjob-reports
+UMask=0077
+WorkingDirectory=/srv/qdjob-reports/src/QDjob_editor
+ExecStart=/srv/qdjob-reports/venv/bin/python -B -s -u webui.py --mode reports --host 127.0.0.1 --port 33990 --no-tray --no-browser --workdir /srv/qdjob-reports/state --report-db /srv/qdjob-reports/history/reports.sqlite3
+Restart=on-failure
+RestartSec=10
+ProtectSystem=strict
+ProtectHome=true
+TemporaryFileSystem=/srv:ro
+BindReadOnlyPaths=/srv/qdjob-reports/src /srv/qdjob-reports/venv /srv/qdjob-reports/history
+BindPaths=/srv/qdjob-reports/state
+ReadWritePaths=/srv/qdjob-reports/state
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

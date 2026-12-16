@@ -1,0 +1,3 @@
+-r requirements-manage.txt
+requests==2.34.2
+pycryptodome==3.24.1

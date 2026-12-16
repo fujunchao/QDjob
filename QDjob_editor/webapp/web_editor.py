@@ -8,12 +8,20 @@ WebUI Flask 应用：页面路由 + JSON API + 口令鉴权。
 
 import hashlib
 import hmac
+import ipaddress
 import os
 import platform
 import secrets
+import stat
 import sys
+import threading
 import time
+from collections import deque
+from math import ceil
+from pathlib import Path
 
+import app_info
+from core import web_config as wc
 from flask import (
     Flask,
     jsonify,
@@ -23,12 +31,9 @@ from flask import (
     session,
     url_for,
 )
+from runtime import lifecycle
 
-import app_info
-from core import device_manager
-from core import web_config as wc
-from runtime import cron_manager, instance, lifecycle, run_manager, scheduler, tray
-from webapp import update_manager, web_assets, web_auth, web_service
+from webapp import web_assets, web_auth
 
 
 # ==================== 资源路径（兼容开发 / Nuitka / PyInstaller）====================
@@ -53,10 +58,8 @@ def _resource_dir(name):
     package_dir = os.path.dirname(os.path.abspath(__file__))
     candidates.append(os.path.dirname(package_dir))
     candidates.append(package_dir)
-    try:
+    if sys.argv and sys.argv[0]:
         candidates.append(os.path.dirname(os.path.abspath(sys.argv[0])))
-    except Exception:  # noqa: BLE001
-        pass
     if getattr(sys, "frozen", False):
         candidates.append(os.path.dirname(os.path.abspath(sys.executable)))
     candidates.append(os.getcwd())
@@ -75,29 +78,171 @@ def _resource_dir(name):
 def _load_secret_key(workdir):
     """持久化会话密钥，保证重启后会话仍有效。"""
     path = os.path.join(workdir, ".webui_secret_key")
-    try:
-        if os.path.exists(path):
-            with open(path, "r", encoding="utf-8") as f:
-                key = f.read().strip()
-            if key:
-                return key
-    except OSError:
-        pass
-    key = secrets.token_hex(32)
-    try:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(key)
-    except OSError:
-        pass
-    return key
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    for _attempt in range(3):
+        try:
+            fd = os.open(path, os.O_RDONLY | nofollow)
+        except FileNotFoundError:
+            key = secrets.token_hex(32)
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
+            except FileExistsError:
+                continue
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                if os.name == "posix":
+                    os.fchmod(stream.fileno(), 0o600)
+                stream.write(key)
+                stream.flush()
+                os.fsync(stream.fileno())
+            return key
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            os.close(fd)
+            raise RuntimeError("会话密钥必须是普通文件")
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            key = stream.read().strip()
+            if os.name == "posix":
+                os.fchmod(stream.fileno(), 0o600)
+        if key:
+            return key
+    raise RuntimeError("无法安全创建或读取会话密钥")
 
 
 # ==================== 应用工厂 ====================
-def create_app(workdir=None, password=None):
-    if workdir:
-        wc.set_workdir(workdir)
-    workdir = wc.get_workdir()
-    wc.ensure_dirs()
+def prepare_report_workdir(workdir, log_dir=None, report_db=None):
+    """首次设置口令和启动服务共用相同的目录隔离检查。"""
+    if report_db and log_dir:
+        raise ValueError('日志与只读摘要库只能选择一种数据源')
+    state = Path(workdir).resolve()
+    if log_dir:
+        source = Path(log_dir).resolve()
+        if state == source or source in state.parents or state in source.parents:
+            raise ValueError('报告工作目录和日志目录必须独立')
+    if any(os.path.lexists(state / name) for name in (
+        'config.json', 'cookies', 'profiles.json', web_auth.MANAGE_AUTH_FILE, '.manage-state',
+    )):
+        raise ValueError('请为报告端设置独立工作目录')
+    os.makedirs(workdir, mode=0o700, exist_ok=True)
+
+
+def prepare_manage_workdir(workdir):
+    """管理端不借用报告、旧编辑器或执行器的口令与工作目录。"""
+    from core.profiles import ProfileStore
+
+    state = Path(workdir).resolve()
+    ProfileStore(state)
+    if any(os.path.lexists(state / name) for name in (
+        '.webui_secret_key', '.qdjob-control.sqlite3', 'login_data.json',
+    )) or any((state / name).is_symlink() for name in (web_auth.MANAGE_AUTH_FILE, '.manage-state')):
+        raise ValueError('请为管理端设置独立工作目录')
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return state / web_auth.MANAGE_AUTH_FILE
+
+
+def prepare_realadmin_workdir(workdir):
+    """真实执行器管理端使用独立口令与状态目录，不借用运行目录或报告/旧编辑器目录。"""
+    state = Path(workdir).resolve()
+    if any(os.path.lexists(state / name) for name in (
+        'config.json', 'cookies', 'profiles.json', web_auth.MANAGE_AUTH_FILE, '.manage-state',
+        '.qdjob-control.sqlite3', 'login_data.json',
+    )):
+        raise ValueError('请为真实执行器管理端设置独立工作目录')
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name == "posix":
+        os.chmod(state, 0o700)
+    return state / web_auth.AUTH_FILE
+
+
+class LoginRateLimiter:
+    """按连接来源限制连续失败的登录尝试。"""
+
+    def __init__(self, *, failures=5, window=300, cooldown=900, clock=time.monotonic):
+        self.failures = failures
+        self.window = window
+        self.cooldown = cooldown
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._attempts = {}
+        self._blocked_until = {}
+
+    def retry_after(self, key):
+        now = self.clock()
+        with self._lock:
+            blocked = self._blocked_until.get(key, 0)
+            if blocked > now:
+                return max(1, ceil(blocked - now))
+            self._blocked_until.pop(key, None)
+            attempts = self._attempts.get(key)
+            if attempts is not None:
+                while attempts and attempts[0] <= now - self.window:
+                    attempts.popleft()
+                if not attempts:
+                    self._attempts.pop(key, None)
+            return 0
+
+    def record_failure(self, key):
+        now = self.clock()
+        with self._lock:
+            attempts = self._attempts.setdefault(key, deque())
+            while attempts and attempts[0] <= now - self.window:
+                attempts.popleft()
+            attempts.append(now)
+            if len(attempts) >= self.failures:
+                self._attempts.pop(key, None)
+                self._blocked_until[key] = now + self.cooldown
+                expired = [ip for ip, until in self._blocked_until.items() if until <= now]
+                for ip in expired:
+                    self._blocked_until.pop(ip, None)
+                if len(self._blocked_until) > 4096:
+                    self._blocked_until.pop(next(iter(self._blocked_until)))
+                return self.cooldown
+            if len(self._attempts) > 4096:
+                oldest = next(iter(self._attempts))
+                if oldest != key:
+                    self._attempts.pop(oldest, None)
+            return 0
+
+    def clear(self, key):
+        with self._lock:
+            self._attempts.pop(key, None)
+            self._blocked_until.pop(key, None)
+
+
+def create_app(workdir=None, password=None, *, read_only=True, log_dir=None, report_db=None,
+               mode=None, manage_password=None, phone_login_service=None, runtime_dir=None):
+    mode = mode or ("reports" if read_only else "editor")
+    if mode not in ("reports", "manage", "editor", "realadmin"):
+        raise ValueError("未知 WebUI 模式")
+    read_only = mode == "reports"
+    if mode == "manage":
+        if log_dir or report_db:
+            raise ValueError("管理端不接入报告数据源")
+        workdir = os.path.abspath(workdir or os.path.expanduser('~/.qdjob-manage'))
+        auth_file = prepare_manage_workdir(workdir)
+    elif mode == "realadmin":
+        if log_dir or report_db:
+            raise ValueError("管理端不接入报告数据源")
+        if not runtime_dir:
+            raise ValueError("真实执行器管理端需要指定运行目录（--runtime-dir 或 QDJOB_RUNTIME_DIR）")
+        workdir = os.path.abspath(workdir or os.path.expanduser('~/.qdjob-realadmin'))
+        runtime_path = Path(runtime_dir).resolve()
+        state_path = Path(workdir).resolve()
+        if not runtime_path.is_dir():
+            raise ValueError("真实执行器运行目录不存在")
+        if runtime_path == state_path or state_path in runtime_path.parents or runtime_path in state_path.parents:
+            raise ValueError("真实执行器管理端的状态目录与运行目录必须独立")
+        auth_file = prepare_realadmin_workdir(workdir)
+    else:
+        if workdir:
+            wc.set_workdir(workdir)
+        workdir = wc.get_workdir()
+        auth_file = web_auth.auth_path()
+        if read_only:
+            prepare_report_workdir(workdir, log_dir, report_db)
+        else:
+            if any(os.path.lexists(Path(workdir) / name) for name in (web_auth.MANAGE_AUTH_FILE, '.manage-state')):
+                raise ValueError('原版编辑器与管理端需要独立工作目录')
+            wc.ensure_dirs()
 
     # 启动时把静态资源与模板读入内存：单文件 exe 的临时解包目录被系统清理后，
     # 页面仍然能正常加载 CSS/JS，不会退化成「只有文字的裸页面」。
@@ -124,23 +269,33 @@ def create_app(workdir=None, password=None):
         static_assets,
         static_dir,
         version=asset_version,
-        immutable=run_manager.is_compiled(),
+        immutable=lifecycle.is_compiled(),
     )
     app.config["STATIC_ASSET_COUNT"] = len(static_assets)
     app.config["TEMPLATE_COUNT"] = len(templates)
+    app.config["HAS_UPDATE_TEMPLATE"] = "update.html" in templates
     app.config["ASSET_VERSION"] = asset_version
     app.config["STARTED_AT"] = time.time()
-    app.config["SECRET_KEY"] = _load_secret_key(workdir)
-    # 口令来源优先级：启动参数 > 环境变量 > 口令文件 > 无
-    cli_pw = password or ""
-    env_pw = os.environ.get("QDJOB_WEBUI_PASSWORD") or ""
+    # 管理会话和短信流程同寿命，服务重启后需重新登录。
+    app.config["SECRET_KEY"] = secrets.token_hex(32) if mode == "manage" else _load_secret_key(workdir)
+    # 管理模式使用独立口令，不读取报告端的环境变量。
+    app.config["APP_MODE"] = mode
+    if mode == "manage":
+        cli_pw = manage_password or ""
+        env_pw = os.environ.get("QDJOB_MANAGE_PASSWORD") or ""
+    elif mode == "realadmin":
+        cli_pw = password or ""
+        env_pw = os.environ.get("QDJOB_REALADMIN_PASSWORD") or ""
+    else:
+        cli_pw = password or ""
+        env_pw = os.environ.get("QDJOB_WEBUI_PASSWORD") or ""
     if cli_pw:
         app.config["AUTH_SOURCE"] = "cli"
         app.config["PASSWORD"] = cli_pw
     elif env_pw:
         app.config["AUTH_SOURCE"] = "env"
         app.config["PASSWORD"] = env_pw
-    elif web_auth.has_password():
+    elif web_auth.has_password(auth_file):
         app.config["AUTH_SOURCE"] = "file"
         app.config["PASSWORD"] = ""
     else:
@@ -149,6 +304,59 @@ def create_app(workdir=None, password=None):
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     app.config["WORKDIR"] = workdir
+    app.config["READ_ONLY"] = read_only
+    if mode == "manage":
+        if app.config["AUTH_SOURCE"] == "none":
+            raise ValueError("管理端必须配置独立口令，请先使用 --mode manage --init-password")
+        (Path(workdir) / '.manage-state').touch(mode=0o600, exist_ok=True)
+        app.json.sort_keys = False  # 保持任务开关与配置表中的顺序一致。
+        app.config.update(SESSION_COOKIE_NAME="qdjob_manage_session", SESSION_COOKIE_SAMESITE="Strict",
+                          MAX_CONTENT_LENGTH=64 * 1024)
+    if read_only:
+        app.config['SESSION_COOKIE_NAME'] = 'qdjob_report_session'
+        if app.config['AUTH_SOURCE'] == 'none':
+            raise ValueError('请先设置独立报告端的访问口令')
+        allowed = os.environ.get("QDJOB_REPORT_NETWORKS")
+        if allowed:
+            try:
+                networks = [ipaddress.ip_network(item.strip()) for item in allowed.split(",")]
+            except ValueError as exc:
+                raise ValueError("报告端允许的网段格式错误") from exc
+
+            @app.before_request
+            def check_report_network():
+                # 直接发布端口，仅按连接来源检查，包含登录页、静态资源和健康探测。
+                try:
+                    peer = ipaddress.ip_address(request.remote_addr)
+                except ValueError:
+                    return "", 403
+                if not any(peer in net for net in networks):
+                    return "", 403
+
+    if mode == "realadmin":
+        if app.config["AUTH_SOURCE"] == "none":
+            raise ValueError("真实执行器管理端必须配置独立口令，请先使用 --mode realadmin --init-password")
+        app.config.update(SESSION_COOKIE_NAME="qdjob_realadmin_session",
+                          SESSION_COOKIE_SAMESITE="Strict", SESSION_COOKIE_SECURE=True,
+                          MAX_CONTENT_LENGTH=64 * 1024)
+        if app.config["AUTH_SOURCE"] in ("cli", "env") and len(app.config["PASSWORD"]) < 12:
+            raise ValueError("真实执行器管理端口令至少 12 位")
+        allowed = os.environ.get("QDJOB_REALADMIN_NETWORKS")
+        if allowed:
+            try:
+                networks = [ipaddress.ip_network(item.strip()) for item in allowed.split(",")]
+            except ValueError as exc:
+                raise ValueError("真实执行器管理端允许的网段格式错误") from exc
+
+            @app.before_request
+            def check_realadmin_network():
+                # 与报告端一致：直接发布端口时按连接来源检查（含登录页、静态资源与健康探测）。
+                try:
+                    peer = ipaddress.ip_address(request.remote_addr)
+                except ValueError:
+                    return "", 403
+                if not any(peer in net for net in networks):
+                    return "", 403
 
     # -------------------- 鉴权 --------------------
     PUBLIC_PATHS = {
@@ -162,6 +370,8 @@ def create_app(workdir=None, password=None):
 
     def _control_allowed(path):
         """本地控制接口（恢复托盘等）：需要状态文件中的随机令牌。"""
+        from runtime import instance
+
         expected = instance.control_token()
         supplied = request.headers.get(instance.CONTROL_HEADER) or request.args.get("token", "")
         return bool(expected) and hmac.compare_digest(str(supplied), str(expected))
@@ -172,9 +382,10 @@ def create_app(workdir=None, password=None):
     def _verify_password(candidate):
         src = app.config["AUTH_SOURCE"]
         if src == "file":
-            return web_auth.verify(candidate)
+            return web_auth.verify(candidate, auth_file)
         if src in ("cli", "env"):
-            return (candidate or "") == app.config["PASSWORD"]
+            return isinstance(candidate, str) and hmac.compare_digest(
+                candidate.encode('utf-8'), app.config['PASSWORD'].encode('utf-8'))
         return True
 
     def _authed():
@@ -192,7 +403,7 @@ def create_app(workdir=None, password=None):
     @app.before_request
     def _guard():
         path = request.path
-        if path.startswith(CONTROL_PREFIX):
+        if mode == "editor" and path.startswith(CONTROL_PREFIX):
             if not _control_allowed(path):
                 return jsonify({"ok": False, "message": "控制令牌校验失败", "data": None}), 403
             return None
@@ -212,7 +423,7 @@ def create_app(workdir=None, password=None):
     @app.after_request
     def _no_store_html(response):
         # 页面 HTML 不缓存：升级后不会继续展示旧页面/旧资源引用
-        if response.mimetype == "text/html":
+        if response.mimetype == "text/html" or (mode in ("reports", "manage", "realadmin") and response.is_json):
             response.headers["Cache-Control"] = "no-store, max-age=0"
             response.headers["Pragma"] = "no-cache"
         return response
@@ -221,6 +432,7 @@ def create_app(workdir=None, password=None):
     @app.context_processor
     def _inject():
         return {
+            "read_only": read_only,
             "version": app_info.VERSION,
             "asset_version": app.config.get("ASSET_VERSION", app_info.VERSION),
             "author": app_info.AUTHOR,
@@ -228,8 +440,39 @@ def create_app(workdir=None, password=None):
             "csrf_token": session.get("csrf_token", ""),
         }
 
+    if mode == "manage" and phone_login_service is None:
+        from webapp.phone_login import PhoneLoginService
+        phone_login_service = PhoneLoginService()
+    _register_auth(app, _password_required, _verify_password, phone_login_service)
+    if mode == "realadmin":
+        from webapp.real_admin import register_real_admin
+        register_real_admin(app, _get_csrf_token, runtime_dir)
+        return app
+
+    if mode == "reports":
+        from webapp.report_views import register_reports
+        register_reports(app, log_dir, _get_csrf_token, report_db)
+        return app
+
+    if mode == "manage":
+        from webapp.manage_views import register_manage
+
+        register_manage(app, _get_csrf_token, phone_login_service)
+        return app
+
+    # 原版编辑器仅显式启用。缺少发行版模块时不能启动原有调度器。
+    from importlib import import_module
+    try:
+        device_manager = import_module('core.device_manager')
+        web_service = import_module('webapp.web_service')
+    except ModuleNotFoundError as exc:
+        if exc.name not in {'core.device_manager', 'core.enctrypt_qidian', 'core.Login'}:
+            raise
+        raise RuntimeError('缺少发行版模块，原版编辑器不可用。请使用独立报告模式。') from exc
+    from runtime import scheduler
+
     _register_pages(app, _get_csrf_token, _password_required)
-    _register_api(app, _password_required, _verify_password)
+    _register_api(app, device_manager, web_service, _password_required, _verify_password)
     # 定时由 WebUI 进程自身负责（源码/打包/Docker 行为一致）
     scheduler.start_auto_scheduler()
     return app
@@ -287,12 +530,19 @@ def _register_pages(app, get_csrf_token, password_required):
     @app.route("/update")
     def page_update():
         _ensure_csrf()
+        if not app.config['HAS_UPDATE_TEMPLATE']:
+            return '当前版本未提供更新页面', 404
         return render_template("update.html", active="update", meta=app_info.meta_dict())
 
     @app.route("/devices")
     def page_devices():
         _ensure_csrf()
         return render_template("devices.html", active="devices", meta=app_info.meta_dict())
+
+    @app.route("/captcha-settings")
+    def page_captcha_settings():
+        _ensure_csrf()
+        return render_template("captcha_settings.html", active="captcha_settings", meta=app_info.meta_dict())
 
     @app.route("/about")
     def page_about():
@@ -301,14 +551,19 @@ def _register_pages(app, get_csrf_token, password_required):
 
 
 # ==================== API 路由 ====================
-def _register_api(app, password_required, verify_password):
+def _register_auth(app, password_required, verify_password, phone_service=None):
+    limiter = LoginRateLimiter()
+
+    def clear_session():
+        browser = session.get("manage_browser")
+        if phone_service and browser:
+            phone_service.drop_browser(browser)
+        session.clear()
+
     def body():
         if request.is_json:
             return request.get_json(silent=True) or {}
         return request.form.to_dict() or {}
-
-    def resp(result):
-        return jsonify(result)
 
     # -------------------- 鉴权 --------------------
     @app.route("/api/auth/status")
@@ -325,21 +580,49 @@ def _register_api(app, password_required, verify_password):
 
     @app.route("/api/auth/login", methods=["POST"])
     def api_auth_login():
+        ip = request.remote_addr or "unknown"
+        retry_after = limiter.retry_after(ip)
+        if retry_after:
+            response = jsonify({"ok": False, "message": "登录失败次数过多，请稍后重试", "data": None})
+            response.status_code = 429
+            response.headers["Retry-After"] = str(retry_after)
+            return response
         data = body()
         if not password_required():
+            limiter.clear(ip)
             session["auth"] = True
             session["csrf_token"] = secrets.token_hex(16)
             return jsonify({"ok": True, "message": "无需口令", "data": {"csrf_token": session["csrf_token"]}})
-        if verify_password(data.get("password")):
+        if isinstance(data, dict) and isinstance(data.get("password"), str) and verify_password(data["password"]):
+            limiter.clear(ip)
+            clear_session()
             session["auth"] = True
             session["csrf_token"] = secrets.token_hex(16)
             return jsonify({"ok": True, "message": "登录成功", "data": {"csrf_token": session["csrf_token"]}})
-        return jsonify({"ok": False, "message": "口令错误", "data": None}), 401
+        retry_after = limiter.record_failure(ip)
+        response = jsonify({"ok": False, "message": "口令错误", "data": None})
+        response.status_code = 429 if retry_after else 401
+        if retry_after:
+            response.headers["Retry-After"] = str(retry_after)
+        return response
 
     @app.route("/api/auth/logout", methods=["POST"])
     def api_auth_logout():
-        session.clear()
+        clear_session()
         return jsonify({"ok": True, "message": "已退出登录", "data": None})
+
+
+def _register_api(app, device_manager, web_service, password_required, verify_password):
+    from runtime import cron_manager, instance, run_manager, scheduler, tray
+    from webapp import update_manager
+
+    def body():
+        if request.is_json:
+            return request.get_json(silent=True) or {}
+        return request.form.to_dict() or {}
+
+    def resp(result):
+        return jsonify(result)
 
     @app.route("/api/auth/settings")
     def api_auth_settings():
@@ -482,6 +765,15 @@ def _register_api(app, password_required, verify_password):
         cfg["retry_attempts"] = retry
         wc.save_config(cfg)
         return resp({"ok": True, "message": "配置已保存", "data": None})
+
+    # -------------------- 验证码设置 --------------------
+    @app.route("/api/captcha-settings", methods=["GET"])
+    def api_captcha_settings_get():
+        return resp({"ok": True, "message": "", "data": web_service.get_captcha_settings()})
+
+    @app.route("/api/captcha-settings", methods=["PUT"])
+    def api_captcha_settings_put():
+        return resp(web_service.save_captcha_settings(body()))
 
     # -------------------- 用户 --------------------
     def _user_summary(user):
@@ -960,7 +1252,6 @@ def _register_api(app, password_required, verify_password):
             "message": "转换成功",
             "data": {"cookies": cookies, "json": _json.dumps(cookies, indent=2, ensure_ascii=False)},
         })
-
 
 
 

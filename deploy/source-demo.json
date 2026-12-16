@@ -1,0 +1,8 @@
+{
+  "simulation": true,
+  "date": "2026-12-13",
+  "users": [
+    {"readtime": true},
+    {"tasks": {"游戏中心任务": false}, "outcomes": {"签到任务": "already_signed"}}
+  ]
+}

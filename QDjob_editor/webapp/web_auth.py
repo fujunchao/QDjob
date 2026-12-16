@@ -8,21 +8,21 @@
 import json
 import os
 
-from werkzeug.security import generate_password_hash, check_password_hash
-
 from core import web_config as wc
+from werkzeug.security import check_password_hash, generate_password_hash
 
 AUTH_FILE = ".webui_auth.json"
-MIN_LENGTH = 4
+MANAGE_AUTH_FILE = ".manage_auth.json"
+MIN_LENGTH = 12
 
 
 def auth_path():
     return os.path.join(wc.get_workdir(), AUTH_FILE)
 
 
-def load_auth():
+def load_auth(path=None):
     try:
-        with open(auth_path(), "r", encoding="utf-8") as f:
+        with open(path or auth_path(), "r", encoding="utf-8") as f:
             data = json.load(f)
         if isinstance(data, dict) and data.get("hash"):
             return data
@@ -31,15 +31,20 @@ def load_auth():
     return {}
 
 
-def has_password():
-    return bool(load_auth().get("hash"))
+def has_password(path=None):
+    return bool(load_auth(path).get("hash"))
 
 
-def set_password(password):
+def set_password(password, *, create_only=False, path=None):
     if not password or len(password) < MIN_LENGTH:
         raise ValueError(f"口令长度至少为 {MIN_LENGTH} 位")
     data = {"hash": generate_password_hash(password)}
-    path = auth_path()
+    path = os.fspath(path or auth_path())
+    if create_only:
+        # 首次初始化使用互斥创建，避免同时启动的配置命令覆盖已有口令。
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        return
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
@@ -55,8 +60,8 @@ def clear_password():
             pass
 
 
-def verify(password):
-    data = load_auth()
+def verify(password, path=None):
+    data = load_auth(path)
     if not data.get("hash"):
         return False
     try:

@@ -1,0 +1,29 @@
+name: qdjob-source
+
+x-sandbox: &sandbox
+  network_mode: none
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 48
+  tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777"]
+
+services:
+  source:
+    <<: *sandbox
+    build:
+      context: .
+      dockerfile: Dockerfile.source
+      network: none
+
+  # 仅验收脚本启用。由标准输入提供检查程序，不启动常驻网页或开放端口。
+  report-check:
+    <<: *sandbox
+    profiles: [check]
+    build:
+      context: .
+      dockerfile: Dockerfile.reports
+      network: none
+      args:
+        REPORT_PACKAGES: offline
+    command: [python, "-"]

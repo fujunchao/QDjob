@@ -5,14 +5,16 @@ import requests
 import time
 import random, string
 import re
+from urllib.parse import urljoin, urlsplit
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Any, Callable
+from typing import Dict, List, Optional, Any
 from enctrypt_qidian import getQDSign, getSDKSign, getborgus, getuserid_from_QDInfo, getQDInfo_byQDInfo, getibex_byibex, getsignature
+from qdjob_config_file import update_json_file
 from push import *
 from logger import LoggerManager
 from logger import DEFAULT_LOG_RETENTION
 
-__version__ = 'v1.4.5'
+__version__ = 'v1.4.6-secondary'
 
 # 配置常量
 CONFIG_FILE = 'config.json'
@@ -42,6 +44,69 @@ SDK_VERSION_TABLE = {
     "1706": "401",
     "1716": "401",
 }
+
+# 游戏中心任务参数：新 ActionUrl 的 id/pt 不是 gameId/partnerId，必须从真实跳转与区域列表解析。
+GAME_CENTER_ORIGIN = "https://qdgame.qidian.com"
+GAME_CENTER_API = "https://lygame.qidian.com"
+GAME_CENTER_DEFAULT_ID = "201796"
+GAME_CENTER_REGION_DEFAULT_ID = "6"
+
+
+def _game_request_url(action_url: str) -> str:
+    """把应用内跳转链接（qdgame:// / qdreader://）改为可请求的 https 链接。"""
+    value = str(action_url or "").strip()
+    for scheme in ("qdgame://", "qdreader://"):
+        if value.lower().startswith(scheme):
+            return "https://" + value[len(scheme):]
+    return value
+
+
+def _game_partner_id(game_url: str) -> Optional[str]:
+    """从落地链接的查询串提取 partnerId（服务端返回大小写混用，需不区分大小写）。"""
+    match = re.search(r"[?&]partnerid=(\d+)", game_url or "", re.IGNORECASE)
+    return match.group(1) if match else None
+
+
+def _game_direct_id(game_url: str) -> Optional[str]:
+    """从 /game/<数字> 路径提取游戏 ID；/game/region/<数字> 是区域页，不是游戏 ID。"""
+    match = re.search(r"/game/(\d+)(?:/|$)", urlsplit(game_url).path)
+    return match.group(1) if match else None
+
+
+def _game_region_id(game_url: str) -> Optional[str]:
+    """从 /game/region/<数字> 路径提取区域页 ID。"""
+    match = re.search(r"/game/region/(\d+)(?:/|$)", urlsplit(game_url).path)
+    return match.group(1) if match else None
+
+
+def _resolve_game_parameters(game_url: str, type_gamejob: int, region_game_ids: Optional[List[str]] = None):
+    """由真实落地链接计算 (game_id, partner_id)；不能可靠确定时返回 None。
+
+    2026-12-16 实测新 ActionUrl，经 302 后落地为
+    /game/region/6?partnerId=3235，region 6 的“精品热门”列表包含 201796。
+    旧版 /game/<id>?partnerid=<id> 链接继续兼容；首次玩任务仍要求具体游戏路径。
+    """
+    partner_id = _game_partner_id(game_url)
+    if not partner_id:
+        return None
+    direct_id = _game_direct_id(game_url)
+    if direct_id:
+        return direct_id, partner_id
+    if type_gamejob != 1:
+        return None
+    region_id = _game_region_id(game_url)
+    if not region_id:
+        # 兼容旧版“当日玩游戏10分钟”曾直接给出的非 /game/<id> 跳转链接。
+        return GAME_CENTER_DEFAULT_ID, partner_id
+    ids = [str(item) for item in (region_game_ids or [])]
+    if GAME_CENTER_DEFAULT_ID in ids:
+        return GAME_CENTER_DEFAULT_ID, partner_id
+    if ids:
+        return ids[0], partner_id
+    if region_id == GAME_CENTER_REGION_DEFAULT_ID:
+        # 区域列表暂时不可用时，沿用已实测位于 region/6 的固定游戏，其他区域不猜。
+        return GAME_CENTER_DEFAULT_ID, partner_id
+    return None
 
 class QidianError(Exception):
     """自定义异常类"""
@@ -191,30 +256,24 @@ class ConfigManager:
         if not refresh_time:
             refresh_time = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
 
-        # 以磁盘上的配置为准，避免内存与磁盘不一致造成覆盖
+        found = False
+
+        def update(config):
+            nonlocal found
+            for user_data in config.get('users', []):
+                if isinstance(user_data, dict) and user_data.get('username') == username:
+                    user_data['last_cookies_refresh_time'] = refresh_time
+                    found = True
+                    return config
+            return None
+
         try:
-            with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
-                config = json.load(f)
+            config = update_json_file(CONFIG_FILE, update)
         except Exception as e:
-            logger.error(f"读取配置文件失败，无法记录cookies刷新时间: {e}")
+            logger.error(f"更新配置文件失败，无法记录cookies刷新时间: {e}")
             return False
-
-        updated = False
-        for user_data in config.get('users', []):
-            if user_data.get('username') == username:
-                user_data['last_cookies_refresh_time'] = refresh_time
-                updated = True
-                break
-
-        if not updated:
+        if not found:
             logger.warning(f"未在配置文件中找到用户[{username}]，无法记录cookies刷新时间")
-            return False
-
-        try:
-            with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
-                json.dump(config, f, ensure_ascii=False, indent=2)
-        except Exception as e:
-            logger.error(f"写入配置文件失败，无法记录cookies刷新时间: {e}")
             return False
 
         # 同步内存中的配置与用户对象
@@ -757,13 +816,6 @@ class QidianClient:
             
             # 检查是否触发了验证码（无论是首次触发，还是上一次提交的解答错误被重新打回）
             if result.get('is_captcha'):
-                if not self.tokenid:
-                    logger.info("未设置tokenid，跳过验证码处理")
-                    return {
-                        'status': 'captcha_failed', 
-                        'msg': '跳过验证码处理',
-                        'captcha_data': result.get('captcha_data')
-                    }
 
                 captcha_attempt += 1
                 captcha_data = result['captcha_data']
@@ -1165,13 +1217,6 @@ class QidianClient:
                 result = self._make_qd_request(url, data=request_data, method='POST', extra_headers=extra_headers)
 
             if result.get('is_captcha'):
-                if not self.tokenid:
-                    logger.info("未设置tokenid，跳过验证码处理")
-                    return {
-                        'status': 'captcha_failed',
-                        'msg': '跳过验证码处理',
-                        'captcha_data': result.get('captcha_data')
-                    }
 
                 captcha_attempt += 1
                 captcha_data = result['captcha_data']
@@ -1803,6 +1848,58 @@ class QidianClient:
             logger.error(f"额外章节卡任务异常: {e}")
             return {'status': 'error', 'error': str(e), 'msg': '任务异常，请检查日志'}
         
+    def get_game_region_game_ids(self, region_id: str) -> List[str]:
+        """读取游戏中心区域列表的 gameId，供新区域落地链接选择具体游戏。"""
+        try:
+            response = self.session.get(
+                GAME_CENTER_API + "/home/game/getGameRegionGameList",
+                params={"type": str(region_id), "platformId": "1"},
+                headers={
+                    "User-Agent": self.config.user_agent,
+                    "Accept": "application/json, text/plain, */*",
+                    "Origin": GAME_CENTER_ORIGIN,
+                    "Referer": f"{GAME_CENTER_ORIGIN}/game/region/{region_id}",
+                },
+                cookies=self.config.cookies,
+                timeout=30,
+            )
+            if response.status_code != 200:
+                raise ValueError(f"HTTP {response.status_code}")
+            payload = response.json()
+            if payload.get("code") != 0:
+                raise ValueError(f"code={payload.get('code')} msg={payload.get('msg')}")
+            games = (payload.get("data") or {}).get("gameList") or []
+            return [
+                str(item.get("gameId"))
+                for item in games
+                if isinstance(item, dict) and item.get("gameId")
+            ]
+        except Exception as exc:
+            logger.warning(f"获取游戏中心区域 {region_id} 游戏列表失败: {exc}")
+            return []
+
+    def resolve_game_center_target(self, action_url: str, type_gamejob: int):
+        """把任务 ActionUrl 转成可执行游戏 ID 与 partnerId；失败返回 (None, 错误说明)。"""
+        game_url = str(action_url or "").strip()
+        request_url = _game_request_url(game_url)
+        if request_url != game_url:
+            logger.info("游戏中心任务URL为跳转链接类型，转为https链接")
+            response = self.session.get(request_url, allow_redirects=False, timeout=REQUEST_TIMEOUT)
+            location = response.headers.get("Location", "")
+            if not location:
+                logger.error("游戏中心任务URL转换失败")
+                return None, "游戏中心任务URL转换失败"
+            game_url = urljoin(request_url, location)
+            logger.info(f"游戏中心任务URL转换结果: {game_url}")
+        region_id = _game_region_id(game_url)
+        region_ids = None
+        if region_id and type_gamejob == 1 and not _game_direct_id(game_url):
+            region_ids = self.get_game_region_game_ids(region_id)
+        resolved = _resolve_game_parameters(game_url, type_gamejob, region_ids)
+        if not resolved:
+            return None, "游戏中心任务URL错误"
+        return resolved, ""
+
     def do_game(self) -> dict:
         """执行游戏中心任务"""
         def generate_trackid():
@@ -1899,46 +1996,14 @@ class QidianClient:
             if not game_url or not taskid: 
                 logger.error("游戏中心任务未找到")
                 return {'status': 'failed', 'code': 10086, 'msg': '任务未找到'}
-            if type_gamejob == 1:
-                if 'qdgame://' in game_url:
-                    logger.info("游戏中心任务URL为跳转链接类型，转为https链接")
-                    # 将qdgame://替换为https://
-                    game_url = game_url.replace('qdgame://', 'https://')
-                    res_get_game_url = self.session.get(game_url, allow_redirects=False, timeout=REQUEST_TIMEOUT)
-                    game_url = res_get_game_url.headers.get('Location')
-                    logger.info(f"游戏中心任务URL转换结果: {game_url}")
-                    if not game_url:
-                        logger.error("游戏中心任务URL转换失败")
-                        return {'status': 'failed', 'code': 10086, 'msg': '任务未找到'}
-                    
-                match = re.search(r'partnerid=(\d+)', game_url)
-                if not match:
-                    logger.error("游戏中心任务URL错误")
-                    return {'status': 'failed', 'code': 10086, 'msg': '游戏中心任务URL错误'}
-                game_id = 201796
-                partnerid = match.group(1)
-            elif type_gamejob == 2:
-                # 如果qdgame://在game_url中，则使用正则匹配
-                if 'qdgame://' in game_url:
-                    logger.info("游戏中心任务URL为跳转链接类型，转为https链接")
-                    game_url = game_url.replace('qdgame://', 'https://')
-                    res_get_game_url = self.session.get(game_url, allow_redirects=False, timeout=REQUEST_TIMEOUT)
-                    game_url = res_get_game_url.headers.get('Location')
-                    logger.info(f"游戏中心任务URL转换结果: {game_url}")
-                    if not game_url:
-                        logger.error("游戏中心任务URL转换失败")
-                        return {'status': 'failed', 'code': 10086, 'msg': '游戏中心任务URL转换失败'}
-
-                match = re.search(r'/game/(\d+).*?partnerid=(\d+)', game_url)
-                if not match:
-                    logger.error("游戏中心任务URL错误")
-                    return {'status': 'failed', 'code': 10086, 'msg': '游戏中心任务URL错误'}
-                game_id = match.group(1)
-                partnerid = match.group(2)
-                
-            else:
+            if type_gamejob not in (1, 2):
                 logger.error(f"游戏中心任务类型异常: {type_gamejob}")
                 return {'status': 'error', 'error': '游戏中心任务类型异常', 'msg': '游戏中心任务类型异常'}
+            resolved, error = self.resolve_game_center_target(game_url, type_gamejob)
+            if not resolved:
+                logger.error(error)
+                return {'status': 'failed', 'code': 10086, 'msg': error}
+            game_id, partnerid = resolved
             game_url = f"https://qdgame.qidian.com/game/{game_id}?partnerid={partnerid}"
             logger.info(f"游戏中心任务URL: {game_url}")
             url_track = 'https://lygame.qidian.com/home/statistic/track'
@@ -1981,12 +2046,15 @@ class QidianClient:
                     res = response_heartbeat.json()
                     if not res.get('code') == 0 or not res.get('data'):
                         logger.error("心跳失败")
-                        return {'status': 'failed', 'code': 10086, 'msg': '心跳失败'}
+                        return False
                     next_time = int(res.get('data'))
                     logger.info(f"心跳成功，下一次心跳间隔: {next_time}")
                     run_time += next_time
                     time.sleep(next_time)
-            heartbeat(game_id,(remaining_time+1)*60) # 多加一分钟，避免游戏时间不足
+                return True
+
+            if not heartbeat(game_id, (remaining_time + 1) * 60): # 多加一分钟，避免游戏时间不足
+                return {'status': 'failed', 'code': 10086, 'msg': '游戏心跳失败，未尝试领取奖励'}
             logger.info("游戏中心任务结束，开始获取奖励")
             task_result = self.do_adv_job(taskid)
             if task_result.get('status') == 'success':
@@ -2180,7 +2248,13 @@ class QidianClient:
             data = {
                 'goodId': goods_id,
             }
-            exchange_result = self._make_sdk_request(url_exchange, data=data, method='POST')
+            try:
+                exchange_result = self._make_sdk_request(url_exchange, data=data, method='POST')
+            except QidianTimeoutError:
+                raise
+            except QidianError as e:
+                logger.error(f"章节卡兑换请求结果无法确认: {e}")
+                return {'status': 'outcome_unknown', 'msg': '兑换结果无法确认，请人工核对后再操作'}
             if exchange_result.get('Result') == -220000:
                 logger.error("章节卡未到兑换时间")
                 return {'status': 'stop', 'msg': '未到兑换时间'}
@@ -2425,139 +2499,11 @@ class QidianClient:
     
     # 其他核心功能方法...
 
-class TaskProcessor:
-    """任务处理器"""
-    def __init__(self, client: QidianClient, user: UserConfig, retry_attempts: int = 3):
-        self.client = client
-        self.user = user
-        self.task_results = {}
-        self.retry_attempts = retry_attempts  # 从全局配置中获取
-    
-    def run_task(self, task_name: str, task_func: Callable) -> None:
-        """运行单个任务"""
-        if not self.user.tasks.get(task_name, False):
-            logger.info(f"任务[{task_name}]已禁用，跳过执行")
-            return True
-            
-        logger.info(f"开始执行任务: {task_name}")
-        self.client.reset_timeout_state()
-        for attempt in range(1, self.retry_attempts + 1):
-            logger.info(f"开始第{attempt}次尝试")
-            try:
-                result = task_func()
+if __package__:
+    from .task_processor import TaskProcessor
+else:
+    from task_processor import TaskProcessor
 
-                # 只要本次任务中任意接口超时，立即放弃本次执行（不再重试后续任务）
-                if getattr(self.client, 'last_request_timeout', False):
-                    result = self._timeout_result()
-
-                if isinstance(result, dict):
-                    status = result.get('status')
-                    msg = result.get('msg', '未知原因') # 统一提取 msg
-                    
-                    if status == 'success':
-                        logger.info(f"任务[{task_name}]执行完成: {msg}")
-                        self.task_results[task_name] = result
-                        break
-                    elif status == 'timeout':
-                        logger.error(f"任务[{task_name}]因接口超时终止，放弃本次执行: {msg}")
-                        self.task_results[task_name] = result
-                        return False
-                    elif status == "Unauthorized":
-                        logger.error(f"任务[{task_name}]因未登录强行停止所有任务: {msg}")
-                        self.task_results[task_name] = result
-                        return False
-                    elif status == 'captcha_failed':
-                        captcha_data = result.get('captcha_data', {})
-                        logger.error(f"任务[{task_name}]因验证码失败: {msg}")
-                        logger.debug(f"验证码数据: {json.dumps(captcha_data, ensure_ascii=False)}")
-                        self.task_results[task_name] = {
-                            'status': 'captcha_failed',
-                            'msg': msg,  # 统一存入 msg
-                            'captcha_data': captcha_data
-                        }
-                        break
-                    elif status == 'captcha':
-                        logger.warning(f"任务[{task_name}]因验证码中断: {msg}")
-                        self.task_results[task_name] = result
-                        break
-                    elif status == 'stop':
-                        logger.error(f"任务[{task_name}]主动停止: {msg}")
-                        self.task_results[task_name] = result
-                        break
-                    else:
-                        if attempt < self.retry_attempts:
-                            logger.warning(f"任务[{task_name}]第{attempt}次执行失败({msg})，正在重试...")
-                            time.sleep(random.uniform(1, 2))
-                        else:
-                            logger.error(f"任务[{task_name}]执行失败，已达到最大重试次数")
-                            self.task_results[task_name] = result
-                else:
-                    logger.error(f"任务[{task_name}]返回格式错误")
-                    self.task_results[task_name] = {'status': 'failed', 'timestamp': time.strftime('%Y-%m-%d %H:%M:%S'), 'msg': f'任务[{task_name}]返回格式错误'}
-                    break
-
-            except Exception as e:
-                if getattr(self.client, 'last_request_timeout', False):
-                    logger.error(f"任务[{task_name}]因接口超时终止，放弃本次执行: {e}")
-                    self.task_results[task_name] = self._timeout_result()
-                    return False
-                if attempt < self.retry_attempts:
-                    logger.warning(f"任务[{task_name}]第{attempt}次执行异常: {e}，正在重试...")
-                    time.sleep(random.uniform(1, 2))
-                else:
-                    logger.error(f"任务[{task_name}]执行异常: {e}")
-                    self.task_results[task_name] = {
-                        'status': 'error',
-                        'error': str(e),
-                        'timestamp': time.strftime('%Y-%m-%d %H:%M:%S')
-                    }
-        return True
-
-    def _timeout_result(self) -> dict:
-        """构造统一的接口超时结果"""
-        url = getattr(self.client, 'last_timeout_url', '')
-        msg = '接口请求超时，已放弃本次执行'
-        if url:
-            msg += f'（{url}）'
-        return {
-            'status': 'timeout',
-            'msg': msg,
-            'timestamp': time.strftime('%Y-%m-%d %H:%M:%S')
-        }
-    
-    def process_all_tasks(self) -> Dict[str, Any]:
-        """处理所有任务"""
-        tasks = [
-            ('签到任务', self.client.qdsign),
-            ('激励碎片任务', self.client.advjob),
-            ('章节卡任务', self.client.exadvjob),
-            ('广告加点任务', self.client.reading_advjob),
-            ('天降福利任务', self.client.dialog_advjob),
-            ('游戏中心任务', self.client.do_game),
-            ('每日抽奖任务', self.client.lottery),
-            # ('其他任务', self.other_task_func),
-            # 添加其他任务...
-        ]
-
-        # 仅在配置了阅读时长上报的配置项后才会执行该任务
-        if self.user.readtime_task_config:
-            tasks.append(('阅读时长上报', self.client.readtime_report))
-
-        # 获取当前星期，如果为周日，则添加每周自动兑换章节卡任务
-        if time.strftime('%w') == '0':
-            tasks.append(('每周自动兑换章节卡', self.client.weekly_exchange_card))
-        else:
-            logger.info("非周日，不执行每周自动兑换章节卡任务")
-
-        # 将章节卡信息推送任务放到最后一个
-        tasks.append(('章节卡信息推送', self.client.get_readcard_status))
-        
-        for task_name, task_func in tasks:
-            flag = self.run_task(task_name, task_func)
-            if not flag:
-                break
-        
-        return self.task_results
 
 class MainApp:
     """主程序"""

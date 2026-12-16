@@ -1,5 +1,7 @@
 # QDjob Docker 部署指南
 
+本项目二次开发以 Linux Docker Compose 为部署目标。原发行版继续运行生产任务。[统一部署指南](OBSERVER.md)说明如何部署[只读运行报告](REPORTS.md)和[模拟执行服务](EXECUTION.md)，并在独立目录备份、恢复数据。从当前仓库构建和验证模拟任务请参阅[源码离线演练](SOURCE.md)。维护普通档案和任务开关请参阅[独立基础管理端](MANAGE.md)，默认端口 `33991`，与只读报告分别部署。下文介绍原发行版的部署方式。
+
 > ⚠️ **重要通知**：桌面版 GUI（`QDjob_editor.exe` / `GUI.py`）自 **v1.4.3** 起不再维护，功能不再更新。请统一使用网页版 WebUI（`QDjob_editor_web.exe`），本文中的配置编辑器均指 WebUI。
 
 > 本指南详细介绍了 QDjob 项目的 Docker 部署方式，帮助您快速完成服务搭建。
@@ -274,3 +276,11 @@ services:
 
 > 提示：推荐直接使用容器内置的网页版（WebUI）进行配置；也可用 `QDjob_editor_web` 生成配置后上传。
 
+
+## 本地验证码 sidecar（免 tokenid）
+
+任务风控验证码由 `captcha_sidecar/` 的本地 sidecar 处理，不再需要 tokenid 或上游付费识别服务。sidecar 只监听 `127.0.0.1:443`，需与 qdjob 共享网络命名空间。源码、镜像构建、证书要求及 compose 片段见 [captcha_sidecar/README.md](captcha_sidecar/README.md)。
+
+- 本项目源码的 [QDjob/Captcha.py](QDjob/Captcha.py) 默认请求 `https://127.0.0.1`（可用环境变量 `QDJOB_TCAP_BASE` 覆盖）。
+- 仍使用旧版上游镜像时，overlay 会将其历史兼容域名指到本地 sidecar，并配置 `REQUESTS_CA_BUNDLE`。该映射只用于兼容旧版客户端。
+- 点选识别的视觉接口在 WebUI「验证码设置」里填写（地址、模型、Key），保存到 `data/config.json` 的 `captcha_service`；sidecar 只读挂载该文件后在下一次点选时生效。真实密钥不要提交到仓库。

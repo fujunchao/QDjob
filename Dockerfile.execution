@@ -1,0 +1,15 @@
+ARG PYTHON_BASE=python:3.13-slim
+FROM ${PYTHON_BASE}
+WORKDIR /opt/execution
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=Asia/Shanghai
+COPY QDjob_editor/execution_service.py ./
+COPY QDjob/__init__.py QDjob/main.py QDjob/simulation.py QDjob/task_processor.py /opt/QDjob/
+COPY QDjob_editor/runtime/__init__.py QDjob_editor/runtime/cron_rules.py \
+     QDjob_editor/runtime/execution.py QDjob_editor/runtime/handover.py \
+     QDjob_editor/runtime/execution_status.py QDjob_editor/runtime/service_control.py \
+     QDjob_editor/runtime/local_files.py QDjob_editor/runtime/simulator.py ./runtime/
+RUN chmod 0555 runtime /opt/QDjob && chmod 0444 execution_service.py runtime/*.py /opt/QDjob/*.py
+USER 1000:1000
+RUN ["python", "-c", "import execution_service, runtime.simulator, time; assert time.strftime('%z') == '+0800'"]
+RUN ["python", "-I", "-S", "-B", "/opt/QDjob/main.py", "--help"]
+ENTRYPOINT ["python", "execution_service.py"]

@@ -1,0 +1,41 @@
+# 可选的验证码 sidecar overlay。
+# 用法：先在 ./certs 准备 ca-bundle.pem / server.pem / server.key，
+# 在 WebUI「验证码设置」填写视觉 API 地址/模型/密钥并保存（写入 ./data/config.json），然后：
+#   docker compose -f docker-compose.yml -f compose.captcha.yml up -d --build
+# 说明见 captcha_sidecar/README.md。
+services:
+  qdjob:
+    extra_hosts:
+      - "janiquiz.dpdns.org:127.0.0.1"
+    volumes:
+      - ./certs:/certs:ro
+    environment:
+      REQUESTS_CA_BUNDLE: /certs/ca-bundle.pem
+
+  qdjob-tcap-shim:
+    build:
+      context: ./captcha_sidecar
+    image: qdjob-tcap-shim:0.2.0
+    container_name: qdjob-tcap-shim
+    restart: unless-stopped
+    network_mode: "service:qdjob"
+    volumes:
+      - ./certs:/certs:ro
+      - ./data:/qdjob-data:ro
+    environment:
+      - TZ=Asia/Shanghai
+      - TCAP_SETTINGS_FILE=/qdjob-data/config.json
+      - TCAP_TDC_TIMEOUT=120
+    mem_limit: 1g
+    memswap_limit: 1536m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsk https://127.0.0.1:443/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

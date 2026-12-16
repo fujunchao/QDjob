@@ -1,4 +1,6 @@
-# 起点阅读自动化任务  
+# 起点阅读自动化任务
+
+<p align="right"><a href="README_zh.md">简体中文</a> · <a href="README.en.md">English</a></p>
 
 ## 简介
 本项目支持自动化完成起点的签到、激励任务、抽奖等日常操作，支持多用户和多种推送方式。每天50点章节卡，追一两本书不是问题。为避免恶意利用本程序，目前最大仅支持配置3个账号。
@@ -23,7 +25,7 @@
    - 每周自动兑换章节卡(仅周日执行本任务)
    - 阅读时长上报(支持配置每日任务和手动在 WebUI 中单次上报)
    - 章节卡信息推送(章节卡过期提醒)
-   - 验证码处理(需要配置tokenid)
+   - 验证码处理(由本地 sidecar 自动完成，无需 tokenid)
 
 3. **多平台推送支持**  
    目前仅支持以下推送服务，如果有想要更多支持的推送服务，欢迎提issue。
@@ -35,7 +37,7 @@
 
 4. **智能重试机制**  
    - 自动重试失败任务，默认最大重试3次（可配置重试次数）
-   - 有一定概率遇到图形验证码，如果拥有tokenid，则会自动处理图形验证码，否则停止执行。
+   - 有一定概率遇到图形验证码，由本地验证码 sidecar 自动处理；未部署 sidecar 时会停止执行。
 
 5. **完整日志系统**  
    - 支持按天分割日志
@@ -43,9 +45,9 @@
    - 多级别日志记录（`DEBUG/INFO/ERROR`，默认`INFO`）
 
 6. **自动处理验证码**
-    - 通过补环境，算法加解密实现了tx的点选式验证码和滑块验证码的处理
-    - 通过Yolo训练模型进行识别
-    - 所有数据均在本地，远程仅做算法计算，服务器不会收集您的任何信息
+    - 通过本地 sidecar（`captcha_sidecar/`）处理腾讯点选式与滑块验证码
+    - 滑块/缺口、TDC、PoW 在本地完成；点选使用 WebUI「验证码设置」中配置的视觉接口识别点位
+    - 无需 tokenid 或付费服务；侧车部署见 [captcha_sidecar/README.md](captcha_sidecar/README.md)，视觉接口在 WebUI「验证码设置」填写
 
 7. **网页版配置编辑器（WebUI，推荐）**
     - 网页版：`QDjob_editor_web.exe`（单文件），浏览器访问，适合 Docker 与远程/手机配置，默认端口 `33989`
@@ -57,11 +59,11 @@
 ## 项目架构
 ```bash
 📦 项目根目录
-├── 📄 config.json               # 用户配置文件
+├── 📄 config.example.json       # 空配置模板；运行时 config.json 由用户自行创建并保存在本地
 ├── 📄 README.md                 # 项目说明
 ├── 📄 usage.md                  # 使用方法说明
 ├── 📂 cookies                   # 用户cookies储存文件夹
-│   └── 📄 username.json         # 用户cookies文件
+│   └── 📄 用户标识.json         # 用户 Cookies 文件，仅保存在本地
 ├── 📂 QDjob                     # QDjob程序
 │   ├── 🐍 Captcha.py            # 图形验证码处理模块
 │   ├── 🐍 logger.py             # 日志模块
@@ -103,17 +105,14 @@
 ```
 
 ## 使用方法
-[使用方法](https://github.com/JaniQuiz/QDjob/blob/main/usage.md)  
+[使用方法](usage.md)
 
 [网页版(WebUI)使用说明](./WEBUI.md)
 
 [常见错误与解决方案](error_resolution.md)
 
- * 程序本体**免费使用**，仅自动过图形验证码功能需要获取tokenid(验证码指任务执行过程中的图形验证码，并非登录用到的手机验证码)  
- * 由于验证码的接口开发难度较大，且需要服务器支持，因此自动处理验证码并不免费，不过你仍然可以选择手动处理验证码。
- * 如何获取tokenid: 
-    - [闲鱼](https://m.tb.cn/h.jHTf3v6?tk=Fn666kAeqS0)(手动发货，发货时间不定)
-    - [我的网站](https://shop.janiquiz.dpdns.org)(自动发货)
+ * 程序本体**免费使用**；任务执行中的图形验证码由本地 sidecar 自动处理，不再需要 tokenid 或付费服务。
+ * 部署本地 sidecar 见 [captcha_sidecar/README.md](captcha_sidecar/README.md)；未部署时仍可在真实设备上手动通过验证码。
  * 售后问题请进入下方的TG群组或者邮箱联系
 
 ### 配置日常运行  
@@ -134,9 +133,9 @@
  *  自动更新cookies来保持登录状态
  ······
 
-## Contact
-[点此加入Telegram群组](https://t.me/+6xMW_7YK0o1jMDE1)  
-联系邮箱：janiquiz@126.com
+## 联系与反馈
+
+请通过 GitHub Issues 提交问题。发布日志前请移除账号名、Cookies、验证码数据、内网地址和 API 密钥。
 
 ## 叠甲
     本项目为个人项目，仅供学习交流使用，请勿用于非法用途，请于下载后24小时内删除。

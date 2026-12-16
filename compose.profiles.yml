@@ -1,0 +1,19 @@
+name: qdjob-profiles
+services:
+  profiles:
+    image: ${PROFILES_IMAGE:-qdjob-profiles:0.1.0}
+    build:
+      context: .
+      dockerfile: Dockerfile.profiles
+      network: none
+    user: "${PROFILES_UID:-1000}:${PROFILES_GID:-1000}"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 16
+    volumes:
+      - type: bind
+        source: ${PROFILES_DATA:-./profiles-data}
+        target: /state
+        bind: {create_host_path: false}

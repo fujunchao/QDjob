@@ -1,0 +1,28 @@
+[Unit]
+Description=QDjob 只读日志采集器
+After=local-fs.target
+
+[Service]
+Type=simple
+User=qdjob-reports
+Group=qdjob-reports
+UMask=0077
+WorkingDirectory=/srv/qdjob-reports/src/QDjob_editor
+ExecStart=/usr/bin/python3 -B -s collect_reports.py --log-dir /srv/qdjob/logs --database /srv/qdjob-reports/history/reports.sqlite3
+Restart=on-failure
+RestartSec=10
+ProtectSystem=strict
+ProtectHome=true
+TemporaryFileSystem=/srv:ro
+BindReadOnlyPaths=/srv/qdjob-reports/src /srv/qdjob/logs
+BindPaths=/srv/qdjob-reports/history
+ReadWritePaths=/srv/qdjob-reports/history
+PrivateNetwork=true
+PrivateTmp=true
+NoNewPrivileges=true
+PrivateDevices=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

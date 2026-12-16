@@ -1,0 +1,62 @@
+# 真实执行器管理端（独立 Compose 项目 qdjob-real-admin，单服务 web）。
+# - 只运行 QDjob 管理端 --mode realadmin：查看执行状态/配置概览与保存验证码视觉设置；
+#   无调度、无手动执行，不提供任何任务触发入口。
+# - 容器除 /state 与 /runtime 外整体只读：/status 只读挂载执行器发布的单向状态快照；
+#   /runtime 以 RW 挂载，仅因为保存验证码设置时需要原子改写运行目录 config.json 的
+#   captcha_service（其余字段与文件保持），不会改 crontab.txt、cookies 或运行日志。
+# - 不挂载 docker.sock，也不挂载执行器私有 state、certs、报告库或账号目录。
+# - 首次使用前先准备独立口令（--init-password 写入 /state/.webui_auth.json），
+#   不要把真实口令写进仓库；变量与路径规划见 .env.real-admin.example。
+name: qdjob-real-admin
+
+services:
+  web:
+    image: ${REALADMIN_IMAGE:-qdjob-real-admin:0.1.0}
+    build:
+      context: .
+      dockerfile: Dockerfile.real-admin
+    # 不覆盖 command：使用镜像 CMD（--mode realadmin，监听 0.0.0.0:33992，--workdir /state --runtime-dir /runtime）。
+    restart: unless-stopped
+    user: "${REALADMIN_UID:-1000}:${REALADMIN_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    logging:
+      options: {max-size: 5m, max-file: "3"}
+    environment:
+      # 执行状态快照目录（容器内路径；宿主侧经下方 /status 只读绑定）。
+      QDJOB_STATUS_DIR: /status
+      # 期望计划，仅用于页面提示 runtime/crontab.txt 是否一致；不触发调度。
+      QDJOB_EXPECTED_CRON: "${EXECUTION_CRON:-23 8 * * *}"
+      # 可选来源网段白名单（逗号分隔 CIDR；留空不限制；填写时需包含 127.0.0.1/32 供健康检查）。
+      QDJOB_REALADMIN_NETWORKS: "${REALADMIN_NETWORKS:-}"
+      # 登录口令环境变量兜底：默认空，推荐用 --init-password 写入 /state/.webui_auth.json。
+      QDJOB_REALADMIN_PASSWORD: "${REALADMIN_PASSWORD:-}"
+    ports:
+      - "${REALADMIN_BIND:-127.0.0.1}:${REALADMIN_PORT:-33992}:33992"
+    volumes:
+      # 真实执行器运行目录（RW）：含 config.json / crontab.txt / cookies/。RW 仅用于保存
+      # 验证码设置时原子改写 config.json 的 captcha_service；其余字段与文件保持不动。
+      - type: bind
+        source: ${REALADMIN_RUNTIME:?需要真实执行器运行目录}
+        target: /runtime
+        bind: {create_host_path: false}
+      # 执行状态快照目录（只读）：执行器单向发布的 execution.json，仅供概览展示。
+      - type: bind
+        source: ${REALADMIN_STATUS:?需要执行状态快照目录}
+        target: /status
+        read_only: true
+        bind: {create_host_path: false}
+      # 管理端自身状态目录（RW）：口令哈希与会话密钥，独立于执行器、报告端与管理端。
+      - type: bind
+        source: ${REALADMIN_DATA:-./real-admin-data}
+        target: /state
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:33992/api/health',timeout=3).close()"]
+      interval: 30s
+      start_period: 10s
+      start_interval: 2s
+      timeout: 5s
+      retries: 3

@@ -15,6 +15,14 @@ REQUEST_TIMEOUT = (
     _env_timeout('QDJOB_READ_TIMEOUT', '900'),
 )
 
+# 本地验证码 sidecar 地址；默认与 QDjob 同 netns 的 127.0.0.1:443。
+TCAP_BASE_ENV = 'QDJOB_TCAP_BASE'
+DEFAULT_TCAP_BASE = 'https://127.0.0.1'
+
+
+def _tcap_base():
+    return os.environ.get(TCAP_BASE_ENV, DEFAULT_TCAP_BASE).rstrip('/')
+
 # 安全获取已配置的logger实例
 try:
     logger = LoggerManager().logger
@@ -110,7 +118,7 @@ def save_tdc(url_tdc):
     return path_tdc
 
 def get_collect_eks(tokenid, icon_path, bg_path, tdc_js_path, user_agent):
-    url = 'https://janiquiz.dpdns.org/gettxcollect'
+    url = _tcap_base() + '/gettxcollect'
 
     files = {
         'icon': open(icon_path , 'rb'),
@@ -119,7 +127,7 @@ def get_collect_eks(tokenid, icon_path, bg_path, tdc_js_path, user_agent):
     }
 
     data = {
-        'tokenid': tokenid,
+        'tokenid': tokenid or '',
         'user_agent': user_agent
     }
 
@@ -129,7 +137,7 @@ def get_collect_eks(tokenid, icon_path, bg_path, tdc_js_path, user_agent):
         logger.error(f'获取验证码信息失败：{res}')
         return False
     logger.info(f'获取验证码信息成功：执行时间：{res.get("processing_time")}')
-    logger.info(f'当前tokenid剩余次数：{"不限制"if(res.get("remaining_calls")==-1) else res.get("remaining_calls")}')
+    logger.info(f'验证码服务剩余次数：{"不限制"if(res.get("remaining_calls")==-1) else res.get("remaining_calls")}')
     logger.debug(f'返回验证码信息：{json.dumps(res["data"],indent=2)}')
     return res
 
@@ -140,9 +148,9 @@ def get_ans(positions):
     return json.dumps(ans_json, separators=(',', ':'))
 
 def get_pow_params(tokenid, prefix, md5):
-    url = 'https://janiquiz.dpdns.org/gettxpower'
+    url = _tcap_base() + '/gettxpower'
     data = {
-        'tokenid': tokenid,
+        'tokenid': tokenid or '',
         'prefix': prefix,
         'md5': md5
     }
@@ -243,7 +251,7 @@ def save_img_slider(bg_img_url):
     return True, path_bg
 
 def get_collect_eks_slider(tokenid, init_pos, bg_path, tdc_js_path, user_agent):
-    url = 'https://janiquiz.dpdns.org/gettxcollectslider'
+    url = _tcap_base() + '/gettxcollectslider'
 
     files = {
         'bg': open(bg_path, 'rb'),
@@ -251,7 +259,7 @@ def get_collect_eks_slider(tokenid, init_pos, bg_path, tdc_js_path, user_agent):
     }
 
     data = {
-        'tokenid': tokenid,
+        'tokenid': tokenid or '',
         'user_agent': user_agent,
         'init_pos': json.dumps(init_pos)
     }
@@ -262,7 +270,7 @@ def get_collect_eks_slider(tokenid, init_pos, bg_path, tdc_js_path, user_agent):
         logger.error(f'获取验证码信息失败：{res}')
         return False
     logger.info(f'获取验证码信息成功：执行时间：{res.get("processing_time")}')
-    logger.info(f'当前tokenid剩余次数：{"不限制"if(res.get("remaining_calls")==-1) else res.get("remaining_calls")}')
+    logger.info(f'验证码服务剩余次数：{"不限制"if(res.get("remaining_calls")==-1) else res.get("remaining_calls")}')
     logger.debug(f'返回验证码信息：{json.dumps(res["data"],indent=2)}')
     return res
 
@@ -272,9 +280,9 @@ def get_ans_slider(positions):
     return json.dumps(ans_json, separators=(',', ':'))
 
 def get_pow_params_slider(tokenid, prefix, md5):
-    url = 'https://janiquiz.dpdns.org/gettxpower'
+    url = _tcap_base() + '/gettxpower'
     data = {
-        'tokenid': tokenid,
+        'tokenid': tokenid or '',
         'prefix': prefix,
         'md5': md5
     }

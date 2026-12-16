@@ -1,0 +1,14 @@
+**
+!QDjob/__init__.py
+!QDjob/main.py
+!QDjob/simulation.py
+!QDjob/task_processor.py
+!QDjob_editor/execution_service.py
+!QDjob_editor/runtime/__init__.py
+!QDjob_editor/runtime/cron_rules.py
+!QDjob_editor/runtime/execution.py
+!QDjob_editor/runtime/local_files.py
+!QDjob_editor/runtime/execution_status.py
+!QDjob_editor/runtime/handover.py
+!QDjob_editor/runtime/service_control.py
+!QDjob_editor/runtime/simulator.py

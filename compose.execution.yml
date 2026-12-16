@@ -1,0 +1,38 @@
+name: qdjob-execution
+
+services:
+  executor:
+    image: ${EXECUTION_IMAGE:-qdjob-execution:0.2.0}
+    build:
+      context: .
+      dockerfile: Dockerfile.execution
+      network: none
+    command: [serve, --simulate, --workdir, /state, --legacy-dir, /plan, --expected-cron, "${EXECUTION_CRON:-23 8 * * *}"]
+    user: "${EXECUTION_UID:-1000}:${EXECUTION_GID:-1000}"
+    network_mode: none
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 2m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 32
+    volumes:
+      - type: bind
+        source: ${EXECUTION_DATA:-./execution-data}/mock-plan
+        target: /plan
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${EXECUTION_DATA:-./execution-data}/state
+        target: /state
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD, python, execution_service.py, health, --workdir, /state]
+      interval: 15s
+      start_period: 10s
+      start_interval: 2s
+      timeout: 4s
+      retries: 3
+    logging:
+      options: {max-size: 5m, max-file: "3"}

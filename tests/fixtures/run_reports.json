@@ -1,0 +1,216 @@
+[
+  {
+    "id": "missing_task_and_pending_reward",
+    "scenario": "章节卡任务未找到且重试耗尽。游戏奖励曾待领取，日志未给出领取结果。",
+    "batch": {
+      "trigger": "manual", "end": "closed", "exit_code": 0,
+      "messages": [
+        "开始处理用户: 样例甲",
+        "开始执行任务: 章节卡任务", "开始第3次尝试", "未找到额外章节卡任务",
+        "任务[章节卡任务]执行失败，已达到最大重试次数",
+        "开始执行任务: 游戏中心任务", "开始第1次尝试", "游戏中心任务已完成，奖励未领取",
+        "开始领取游戏中心任务奖励"
+      ]
+    },
+    "expected": {
+      "process": "normal", "outcome": "unknown", "started": 2, "completed": 0,
+      "failed": 1, "unresolved": 1, "issues": [],
+      "tasks": [
+        {"user": 1, "task": "章节卡任务", "status": "failed", "reason": "未找到章节卡任务"},
+        {"user": 1, "task": "游戏中心任务", "status": "unresolved", "reason": "曾待领取，缺少结果"}
+      ]
+    }
+  },
+  {
+    "id": "scheduled_partial_6_of_9",
+    "scenario": "定时执行正常退出，九项中六项完成。原因分布为合成示例。",
+    "batch": {
+      "trigger": "scheduled", "end": "closed", "exit_code": 0,
+      "messages": [
+        "开始处理用户: 样例甲",
+        "开始执行任务: 签到任务",
+        "任务[签到任务]执行完成: 完成",
+        "开始执行任务: 激励碎片任务",
+        "任务[激励碎片任务]执行完成: 完成",
+        "开始执行任务: 章节卡任务",
+        "任务[章节卡任务]因验证码中断: 需要人工处理",
+        "开始执行任务: 广告加点任务",
+        "任务[广告加点任务]执行完成: 完成",
+        "开始执行任务: 天降福利任务",
+        "任务[天降福利任务]因验证码失败: 需要人工处理",
+        "开始执行任务: 游戏中心任务",
+        "任务[游戏中心任务]执行完成: 完成",
+        "开始执行任务: 每日抽奖任务",
+        "任务[每日抽奖任务]执行完成: 完成",
+        "开始执行任务: 每周自动兑换章节卡",
+        "任务[每周自动兑换章节卡]执行失败，已达到最大重试次数",
+        "开始执行任务: 章节卡信息推送",
+        "任务[章节卡信息推送]执行完成: 完成"
+      ]
+    },
+    "expected": {
+      "process": "normal", "outcome": "partial", "started": 9, "completed": 6,
+      "failed": 1, "attention": 2, "stopped": 0, "unresolved": 0, "skipped": 0, "blocked_users": 0
+    }
+  },
+  {
+    "id": "retry_then_complete",
+    "scenario": "同一任务重试后成功，禁用项不计入分母。",
+    "batch": {
+      "trigger": "manual", "end": "closed", "exit_code": 0,
+      "messages": [
+        "开始处理用户: 样例甲",
+        "开始执行任务: 签到任务",
+        "开始第1次尝试",
+        "任务[签到任务]第1次执行失败(暂不可用)，正在重试...",
+        "开始第2次尝试",
+        "任务[签到任务]执行完成: 完成",
+        "任务[激励碎片任务]已禁用，跳过执行"
+      ]
+    },
+    "expected": {
+      "process": "normal", "outcome": "complete", "started": 1, "completed": 1,
+      "failed": 0, "attention": 0, "stopped": 0, "unresolved": 0, "skipped": 1, "blocked_users": 0
+    }
+  },
+  {
+    "id": "same_task_two_users",
+    "scenario": "两个用户运行同名任务，第二个用户的主动停止单独记录。",
+    "batch": {
+      "trigger": "manual", "end": "closed", "exit_code": 0,
+      "messages": [
+        "开始处理用户: 样例甲",
+        "开始执行任务: 每周自动兑换章节卡",
+        "任务[每周自动兑换章节卡]执行完成: 完成",
+        "开始处理用户: 样例乙",
+        "开始执行任务: 每周自动兑换章节卡",
+        "任务[每周自动兑换章节卡]主动停止: 余额不足"
+      ]
+    },
+    "expected": {
+      "process": "normal", "outcome": "partial", "started": 2, "completed": 1,
+      "failed": 0, "attention": 0, "stopped": 1, "unresolved": 0, "skipped": 0, "blocked_users": 0
+    }
+  },
+  {
+    "id": "blocked_before_first_task",
+    "scenario": "账号在首项任务前受阻，只统计受阻用户。",
+    "batch": {
+      "trigger": "scheduled", "end": "closed", "exit_code": 0,
+      "messages": ["开始处理用户: 样例甲", "用户[样例甲]未登录"]
+    },
+    "expected": {
+      "process": "normal", "outcome": "attention", "started": 0, "completed": 0,
+      "failed": 0, "attention": 0, "stopped": 0, "unresolved": 0, "skipped": 0, "blocked_users": 1
+    }
+  },
+  {
+    "id": "still_running",
+    "scenario": "进程仍在运行，尚无终态的任务保持待定。",
+    "batch": {
+      "trigger": "manual", "end": "running", "exit_code": null,
+      "messages": ["开始处理用户: 样例甲", "开始执行任务: 章节卡任务", "开始第1次尝试"]
+    },
+    "expected": {
+      "process": "running", "outcome": "running", "started": 1, "completed": 0,
+      "failed": 0, "attention": 0, "stopped": 0, "unresolved": 1, "skipped": 0, "blocked_users": 0
+    }
+  },
+  {
+    "id": "missing_terminal_event",
+    "scenario": "进程已正常退出，但末项日志缺失，不能判为全部完成。",
+    "batch": {
+      "trigger": "scheduled", "end": "closed", "exit_code": 0,
+      "messages": [
+        "开始处理用户: 样例甲",
+        "开始执行任务: 签到任务",
+        "任务[签到任务]执行完成: 完成",
+        "开始执行任务: 游戏中心任务"
+      ]
+    },
+    "expected": {
+      "process": "normal", "outcome": "unknown", "started": 2, "completed": 1,
+      "failed": 0, "attention": 0, "stopped": 0, "unresolved": 1, "skipped": 0, "blocked_users": 0
+    }
+  },
+  {
+    "id": "process_error_after_task",
+    "scenario": "已记录的任务全部完成，进程随后异常退出，两个结果均需展示。",
+    "batch": {
+      "trigger": "manual", "end": "closed", "exit_code": 1,
+      "messages": ["开始处理用户: 样例甲", "开始执行任务: 签到任务", "任务[签到任务]执行完成: 完成"]
+    },
+    "expected": {
+      "process": "error", "outcome": "complete", "started": 1, "completed": 1,
+      "failed": 0, "attention": 0, "stopped": 0, "unresolved": 0, "skipped": 0, "blocked_users": 0
+    }
+  },
+  {
+    "id": "disabled_only",
+    "scenario": "所有已记录项均被禁用，展示无任务执行。",
+    "batch": {
+      "trigger": "scheduled", "end": "closed", "exit_code": 0,
+      "messages": ["开始处理用户: 样例甲", "任务[签到任务]已禁用，跳过执行", "任务[激励碎片任务]已禁用，跳过执行"]
+    },
+    "expected": {
+      "process": "normal", "outcome": "no_tasks", "started": 0, "completed": 0,
+      "failed": 0, "attention": 0, "stopped": 0, "unresolved": 0, "skipped": 2, "blocked_users": 0
+    }
+  },
+  {
+    "id": "timeout_stops_tasks",
+    "scenario": "首项超时终止，后续未启动的任务不计入失败。",
+    "batch": {
+      "trigger": "scheduled", "end": "closed", "exit_code": 0,
+      "messages": [
+        "开始处理用户: 样例甲",
+        "开始执行任务: 签到任务",
+        "任务[签到任务]因接口超时终止，放弃本次执行: 超时"
+      ]
+    },
+    "expected": {
+      "process": "normal", "outcome": "failed", "started": 1, "completed": 0,
+      "failed": 1, "attention": 0, "stopped": 0, "unresolved": 0, "skipped": 0, "blocked_users": 0
+    }
+  },
+  {
+    "id": "no_batch_end_evidence",
+    "scenario": "当前日志中的任务均有结果，但无法确认本轮已经结束。",
+    "batch": {
+      "trigger": "manual", "end": "uncertain", "exit_code": null,
+      "messages": ["开始处理用户: 样例甲", "开始执行任务: 签到任务", "任务[签到任务]执行完成: 完成"]
+    },
+    "expected": {
+      "process": "unknown", "outcome": "unknown", "started": 1, "completed": 1,
+      "failed": 0, "attention": 0, "stopped": 0, "unresolved": 0, "skipped": 0, "blocked_users": 0
+    }
+  },
+  {
+    "id": "precheck_failed",
+    "scenario": "预检查失败时没有用户或任务记录，退出码仍可能为零。",
+    "batch": {
+      "trigger": "manual", "end": "closed", "exit_code": 0,
+      "messages": ["QDjob程序启动，当前版本为: v1.4.5", "预检查失败，程序终止"]
+    },
+    "expected": {
+      "process": "normal", "outcome": "failed", "started": 0, "completed": 0,
+      "failed": 0, "attention": 0, "stopped": 0, "unresolved": 0, "skipped": 0, "blocked_users": 0
+    }
+  },
+  {
+    "id": "manual_attention_no_exit_code",
+    "scenario": "已独立确认批次结束，拿不到退出码，唯一任务需要人工处理。",
+    "batch": {
+      "trigger": "manual", "end": "closed", "exit_code": null,
+      "messages": [
+        "开始处理用户: 样例甲",
+        "开始执行任务: 章节卡任务",
+        "任务[章节卡任务]因验证码中断: 需要人工处理"
+      ]
+    },
+    "expected": {
+      "process": "unknown", "outcome": "attention", "started": 1, "completed": 0,
+      "failed": 0, "attention": 1, "stopped": 0, "unresolved": 0, "skipped": 0, "blocked_users": 0
+    }
+  }
+]

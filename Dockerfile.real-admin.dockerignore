@@ -1,0 +1,24 @@
+**
+# 仅放行 Dockerfile.real-admin 的 COPY 源（白名单与 COPY 一一对应）；
+# 不要放行账号、cookies、.env、打包产物，也不要放行整个目录。
+!requirements-reports.txt
+!qdjob_config_file.py
+!QDjob_editor/app_info.py
+!QDjob_editor/webui.py
+!QDjob_editor/webapp/__init__.py
+!QDjob_editor/webapp/web_auth.py
+!QDjob_editor/webapp/web_assets.py
+!QDjob_editor/webapp/web_editor.py
+!QDjob_editor/webapp/real_admin.py
+!QDjob_editor/core/__init__.py
+!QDjob_editor/core/web_config.py
+!QDjob_editor/core/captcha_settings.py
+!QDjob_editor/runtime/__init__.py
+!QDjob_editor/runtime/lifecycle.py
+!QDjob_editor/runtime/local_files.py
+!QDjob_editor/runtime/execution_status.py
+!QDjob_editor/web_templates/login.html
+!QDjob_editor/web_templates/real_admin.html
+!QDjob_editor/web_static/app.js
+!QDjob_editor/web_static/style.css
+!QDjob_editor/web_static/real_admin.css

@@ -1,0 +1,11 @@
+FROM python:3.13-slim
+WORKDIR /opt/profiles
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+COPY QDjob_editor/manage_profiles.py QDjob_editor/versions.json ./
+COPY QDjob_editor/core/__init__.py QDjob_editor/core/profiles.py QDjob_editor/core/web_config.py ./core/
+COPY QDjob_editor/runtime/__init__.py QDjob_editor/runtime/local_files.py ./runtime/
+RUN chmod -R a+rX,go-w /opt/profiles
+USER 1000:1000
+RUN ["python", "manage_profiles.py", "--workdir", "/state", "versions"]
+ENTRYPOINT ["python", "manage_profiles.py", "--workdir", "/state"]
+CMD ["versions"]

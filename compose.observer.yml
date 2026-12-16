@@ -1,0 +1,25 @@
+name: qdjob-observer
+
+# 复用两个可单独部署的项目，三项服务仅通过摘要库和状态快照交换数据。
+x-status: &status
+  type: bind
+  source: ${STATUS_DATA:?需要独立的状态快照目录}
+  target: /status
+  bind: {create_host_path: false}
+
+services:
+  executor:
+    extends: {file: compose.execution.yml, service: executor}
+    environment:
+      QDJOB_STATUS_DIR: /status
+    volumes:
+      - *status
+  collector:
+    extends: {file: compose.reports.yml, service: collector}
+  web:
+    extends: {file: compose.reports.yml, service: web}
+    environment:
+      QDJOB_STATUS_DIR: /status
+    volumes:
+      - <<: *status
+        read_only: true

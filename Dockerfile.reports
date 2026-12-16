@@ -1,0 +1,30 @@
+ARG REPORT_PACKAGES=online
+ARG PYTHON_BASE=python:3.13-slim
+FROM ${PYTHON_BASE} AS base
+WORKDIR /opt/reports
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=Asia/Shanghai
+COPY requirements-reports.txt .
+
+FROM base AS online
+RUN python -m pip install --no-cache-dir -r requirements-reports.txt
+
+FROM base AS offline
+RUN --mount=type=bind,source=wheels,target=/wheels \
+    python -m pip install --no-cache-dir --no-index --only-binary=:all: --find-links=/wheels -r requirements-reports.txt
+
+FROM base AS locked
+COPY requirements-linux.lock ./
+RUN --network=none --mount=type=bind,source=wheels,target=/wheels \
+    python -m pip install --no-cache-dir --no-index --only-binary=:all: --require-hashes --find-links=/wheels -r requirements-linux.lock
+
+FROM ${REPORT_PACKAGES} AS reports
+COPY QDjob_editor/app_info.py QDjob_editor/webui.py QDjob_editor/collect_reports.py ./
+COPY QDjob_editor/core/__init__.py QDjob_editor/core/web_config.py ./core/
+COPY QDjob_editor/runtime/ ./runtime/
+COPY QDjob_editor/webapp/__init__.py QDjob_editor/webapp/web_auth.py QDjob_editor/webapp/web_assets.py QDjob_editor/webapp/web_editor.py QDjob_editor/webapp/report_views.py ./webapp/
+COPY QDjob_editor/web_templates/login.html QDjob_editor/web_templates/reports.html ./web_templates/
+COPY QDjob_editor/web_static/app.js QDjob_editor/web_static/style.css QDjob_editor/web_static/reports.* ./web_static/
+RUN chmod -R a+rX,go-w /opt/reports
+USER 1000:1000
+RUN ["python", "-c", "import collect_reports, webui, webapp.web_editor, webapp.report_views"]
+CMD ["python", "webui.py", "--mode", "reports", "--host", "0.0.0.0", "--workdir", "/state", "--report-db", "/history/reports.sqlite3", "--no-tray", "--no-browser"]

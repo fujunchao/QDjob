@@ -92,7 +92,6 @@ async function loadUsers() {
     return '<a class="card user-card" href="/users/' + encodeURIComponent(u.username) + '" style="text-decoration:none;color:inherit">' +
       '<h3>' + UI.escapeHtml(u.username) + ' ' + cookieTag + '</h3>' +
       '<div class="meta">' +
-      '<span>tokenid: ' + (u.tokenid ? '有' : '无') + '</span>' +
       '<span>任务: ' + u.tasks_enabled + ' 项 · 推送: ' + u.push_services_count + ' 个</span>' +
       '<span>上次刷新: ' + (u.last_cookies_refresh_time || '从未') + '</span>' +
       '</div></a>';

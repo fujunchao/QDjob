@@ -13,7 +13,8 @@ import json
 import os
 import re
 import threading
-import tempfile
+
+from runtime.local_files import atomic_write_json as _atomic_write_json
 
 # ==================== 常量（与 GUI.py 保持一致）====================
 MAX_USERS = 3
@@ -116,24 +117,6 @@ def resolve_path(path):
     return _p(path)
 
 
-# ==================== 原子写入 ====================
-def _atomic_write_json(path, data):
-    """原子写 JSON：先写临时文件再替换，避免写一半损坏。"""
-    directory = os.path.dirname(path) or "."
-    os.makedirs(directory, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".tmp_", dir=directory)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-
-
 def _read_json(path, default=None):
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -188,6 +171,26 @@ def save_config(cfg):
     """保存 config.json（原子写入）。"""
     with _LOCK:
         _atomic_write_json(config_path(), cfg)
+
+
+def export_task_changes(source, destination, username, changes):
+    """只修改副本中指定用户的任务开关，不对其他字段补默认值。"""
+    if os.path.normcase(os.path.realpath(source)) == os.path.normcase(os.path.realpath(destination)):
+        raise ValueError('请将草稿保存到独立文件')
+    if not isinstance(changes, dict) or not changes or any(
+        name not in TASK_NAMES or not isinstance(enabled, bool) for name, enabled in changes.items()
+    ):
+        raise ValueError('无效的任务名称或开关')
+    with _LOCK:
+        with open(source, encoding='utf-8-sig') as stream:
+            cfg = json.load(stream)
+        if not isinstance(cfg, dict) or not isinstance(cfg.get('users'), list):
+            raise TypeError('配置缺少用户列表')
+        users = [u for u in cfg['users'] if isinstance(u, dict) and u.get('username') == username]
+        if len(users) != 1 or not isinstance(users[0].get('tasks', {}), dict):
+            raise ValueError('用户不存在、重名或任务配置有误')
+        users[0].setdefault('tasks', {}).update(changes)
+        _atomic_write_json(os.path.abspath(destination), cfg)
 
 
 def get_user(cfg, username):

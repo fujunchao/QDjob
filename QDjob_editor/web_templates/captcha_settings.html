@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}验证码设置 · QDjob 配置编辑器{% endblock %}
+
+{% block content %}
+<h1 class="page-title">验证码设置</h1>
+<p class="page-desc">本地验证码 sidecar 在「点选」验证时调用的视觉接口。滑块、TDC 与 PoW 均在本地完成，不需要填写这里。</p>
+
+<div class="card">
+  <div class="card-title">🖼️ 视觉识别接口</div>
+  <div class="grid cols-2">
+    <div class="field"><label>API 地址</label><input type="text" id="cs-base" placeholder="https://your-vision-api.example/v1" autocomplete="off"></div>
+    <div class="field"><label>模型名</label><input type="text" id="cs-model" placeholder="vision-model-name" autocomplete="off"></div>
+    <div class="field"><label>API Key</label><input type="password" id="cs-key" placeholder="未设置" autocomplete="new-password"></div>
+    <div class="field"><label>超时（秒）</label><input type="number" id="cs-timeout" min="1" max="600" value="150"></div>
+  </div>
+  <p class="help muted">API Key 只保存在本机工作目录的 <code>config.json</code>（<code>captcha_service</code>）；页面不会回显已保存的密钥。留空保存表示保持原值。</p>
+  <p class="help muted">保存后，sidecar 会在下一次点选识别时读取新配置，无需重启。未配置 API 地址或模型时，点选会退回纯 OpenCV 启发式，成功率较低。</p>
+  <div class="btn-row">
+    <button class="btn primary" id="cs-save">保存</button>
+    <label class="help muted"><input type="checkbox" id="cs-clear"> 清除已保存的 API Key</label>
+  </div>
+  <div id="cs-status"></div>
+</div>
+
+<div class="card">
+  <div class="card-title">📎 说明</div>
+  <p class="help muted">接口需兼容 OpenAI 的 <code>POST {base}/chat/completions</code>：把提示图与候选图拼成一张 PNG，发送 <code>image_url</code>（data URL）与文本 prompt，读取 <code>choices[0].message.content</code> 返回的 <code>H1=C2 ...</code> 配对结果。</p>
+  <p class="help muted">部署与 sidecar 配置见仓库的 <code>captcha_sidecar/README.md</code>。</p>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  async function load() {
+    const res = await UI.api('GET', '/api/captcha-settings', undefined, { silent: true });
+    if (!res.ok) { UI.status('#cs-status', 'err', res.message || '读取设置失败'); return; }
+    const d = res.data || {};
+    UI.qs('#cs-base').value = d.vision_base || '';
+    UI.qs('#cs-model').value = d.vision_model || '';
+    UI.qs('#cs-timeout').value = d.vision_timeout || 150;
+    UI.qs('#cs-key').value = '';
+    UI.qs('#cs-key').placeholder = d.vision_key_set ? '已保存；留空保持不变' : '未设置';
+    UI.qs('#cs-clear').checked = false;
+  }
+  UI.qs('#cs-save').addEventListener('click', async function () {
+    const payload = {
+      vision_base: UI.qs('#cs-base').value.trim(),
+      vision_model: UI.qs('#cs-model').value.trim(),
+      vision_timeout: parseInt(UI.qs('#cs-timeout').value, 10) || 150,
+    };
+    const key = UI.qs('#cs-key').value.trim();
+    if (key) payload.vision_key = key;
+    if (UI.qs('#cs-clear').checked) payload.clear_vision_key = true;
+    const res = await UI.api('PUT', '/api/captcha-settings', payload);
+    if (!res.ok) { UI.status('#cs-status', 'err', res.message || '保存失败'); return; }
+    UI.status('#cs-status', 'ok', res.message || '验证码设置已保存', 'sidecar 下次点选识别时读取新设置。');
+    UI.toast(res.message || '已保存', 'ok');
+    await load();
+  });
+  load();
+})();
+</script>
+{% endblock %}

@@ -15,6 +15,7 @@ import time
 from datetime import datetime
 
 from core import web_config as wc
+from core.captcha_settings import DEFAULT_VISION_TIMEOUT, apply_settings, settings_view
 from app_info import meta_dict  # noqa: F401  (便于其它模块统一引用)
 
 from core.Login import QDLogin_PhoneCode, QDLogin_Password, get_random_phone
@@ -77,29 +78,35 @@ def get_context(username):
 
 # ==================== 状态检测 ====================
 def do_check_user_status(username):
-    """检测 tokenid / usertype 状态。"""
+    """检测本地验证码 sidecar 是否可用（接口 type=user 保留以兼容旧前端）。"""
     _, user, _, _, _ = get_context(username)
     if not user:
         return _err(f"用户 '{username}' 不存在")
-    tokenid = user.get("tokenid", "")
-    usertype = user.get("usertype", "")
-    if not tokenid:
-        return _err(f"用户 '{username}' 的 tokenid 未配置")
-    if not usertype:
-        return _err(f"用户 '{username}' 的 usertype 未配置")
     try:
-        data = check_user_status(tokenid, usertype)
+        data = check_user_status()
     except Exception as e:  # noqa: BLE001
-        return _err(f"检测用户状态时出错: {e}")
+        return _err(f"检测本地验证码服务时出错: {e}")
     if not data:
-        return _err("tokenid 验证失败，请检查日志")
-    expire_time = data.get("expire_time", "")
-    remaining_calls = data.get("remaining_calls", "")
-    if expire_time == "2099-01-01 00:00:00":
-        expire_time = "无限制"
-    if remaining_calls == -1:
-        remaining_calls = "无限制"
-    return _ok("tokenid 验证成功", {"expire_time": expire_time, "remaining_calls": remaining_calls})
+        return _err("本地验证码服务不可用，请检查 sidecar 是否启动")
+    return _ok("本地验证码服务正常", {"ok": True})
+
+
+# ==================== 验证码 sidecar 的视觉接口设置 ====================
+# 校验/密钥保留规则由 core.captcha_settings 提供，真实执行器管理端复用同一实现。
+def get_captcha_settings():
+    """读取 config.json 的 captcha_service；不返回明文密钥。"""
+    return settings_view(wc.load_config())
+
+
+def save_captcha_settings(payload):
+    """校验并保存 captcha_service；vision_key 留空表示沿用旧值。"""
+    cfg = wc.load_config()
+    try:
+        updated = apply_settings(cfg, payload)
+    except ValueError as exc:
+        return _err(str(exc))
+    wc.save_config(updated)
+    return _ok("验证码设置已保存", settings_view(updated))
 
 
 def do_check_login_status(username):
@@ -129,8 +136,8 @@ RISK_LEVELS = {
         "检测到设备环境异常（例如 root、模拟器、设备指纹异常等）。"
         "本项目无法自动解决，需要在真实设备上恢复/更换设备环境后重试。"),
     2: ("验证码风控",
-        "后续执行任务时可能触发验证码。建议二选一："
-        "① 在真实设备上手动通过一次验证码；② 配置 tokenid 让程序自动过验证码。"),
+        "后续执行任务时可能触发验证码；由本地验证码 sidecar 自动处理。"
+        "未部署 sidecar 时，可在真实设备上手动通过一次验证码。"),
 }
 
 
@@ -578,5 +585,4 @@ def do_readtime_report(username, records):
     if not success:
         return _err("上报失败，请检查日志或网络")
     return _ok(f"成功上报 {len(chapter_info_list)} 条阅读记录")
-
 

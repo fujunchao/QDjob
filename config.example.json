@@ -1,0 +1,7 @@
+{
+  "default_user_agent": "",
+  "log_level": "INFO",
+  "log_retention_days": 7,
+  "retry_attempts": 3,
+  "users": []
+}

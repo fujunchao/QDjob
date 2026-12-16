@@ -1,0 +1,40 @@
+ARG MANAGE_PACKAGES=online
+ARG PYTHON_BASE=python:3.13-slim
+FROM ${PYTHON_BASE} AS base
+WORKDIR /opt/manage
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 TZ=Asia/Shanghai
+ARG MANAGE_REQUIREMENTS=requirements-manage.txt
+COPY requirements-manage.txt requirements-manage-phone.txt ./
+
+FROM base AS online
+RUN python -m pip install --no-cache-dir -r "$MANAGE_REQUIREMENTS"
+
+FROM base AS offline
+RUN --network=none --mount=type=bind,source=wheels,target=/wheels \
+    python -m pip install --no-cache-dir --no-index --only-binary=:all: --find-links=/wheels -r "$MANAGE_REQUIREMENTS"
+
+FROM base AS locked
+ARG MANAGE_REQUIREMENTS=requirements-manage.txt
+COPY requirements-linux.lock ./
+# 锁文件只含基础网页依赖，手机登录所需的 requests/pycryptodome 不在其中。
+# 显式拒绝该组合，避免产出表面构建成功、运行时手机组件却缺包的镜像。
+RUN if [ "$MANAGE_REQUIREMENTS" != "requirements-manage.txt" ]; then \
+      echo "locked mode only supports requirements-manage.txt; use MANAGE_PACKAGES=online or offline with MANAGE_REQUIREMENTS=requirements-manage-phone.txt" >&2; \
+      exit 1; \
+    fi
+RUN --network=none --mount=type=bind,source=wheels,target=/wheels \
+    python -m pip install --no-cache-dir --no-index --only-binary=:all: --require-hashes --find-links=/wheels -r requirements-linux.lock
+
+FROM ${MANAGE_PACKAGES} AS manage
+COPY QDjob_editor/app_info.py QDjob_editor/webui.py ./
+COPY QDjob_editor/core/__init__.py QDjob_editor/core/web_config.py QDjob_editor/core/profiles.py ./core/
+COPY QDjob_editor/versions.json ./
+COPY QDjob_editor/runtime/__init__.py QDjob_editor/runtime/local_files.py QDjob_editor/runtime/lifecycle.py ./runtime/
+COPY QDjob_editor/webapp/__init__.py QDjob_editor/webapp/web_auth.py QDjob_editor/webapp/web_assets.py QDjob_editor/webapp/web_editor.py QDjob_editor/webapp/manage_views.py QDjob_editor/webapp/phone_login.py ./webapp/
+COPY QDjob_editor/web_templates/login.html QDjob_editor/web_templates/manage.html ./web_templates/
+COPY QDjob_editor/web_static/app.js QDjob_editor/web_static/style.css QDjob_editor/web_static/reports.css QDjob_editor/web_static/manage.css QDjob_editor/web_static/manage.js ./web_static/
+RUN chmod -R a+rX,go-w /opt/manage
+USER 1000:1000
+RUN ["python", "-c", "import webui, webapp.web_editor, webapp.manage_views, webapp.phone_login; assert not webapp.phone_login.PhoneLoginService.available()"]
+EXPOSE 33991
+CMD ["python", "webui.py", "--mode", "manage", "--host", "0.0.0.0", "--workdir", "/state", "--no-tray", "--no-browser"]

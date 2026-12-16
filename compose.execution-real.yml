@@ -1,0 +1,127 @@
+# 二开真实执行器（阶段 6B）的独立 Compose 项目。
+# - 与 compose.execution.yml（模拟）不共享项目名、镜像、网络或数据目录，也不 extends 模拟配置；
+#   因此不会继承 network_mode: none，真实任务可以联网。
+# - executor 不发布任何端口（无 33989/WebUI）；入口为 execution_service.py，runner 只执行
+#   /opt/qdjob/QDjob/main.py 的单批 MainApp.run()，不启动旧 WebUI 或内部调度线程。
+# - qdjob-tcap-shim 是二开必接的本地验证码 sidecar，默认随项目启动并与 executor 共用 netns，
+#   在 127.0.0.1:443 提供服务。不要只 `up -d executor`：那会缺少 sidecar。
+# - 运行前按 docs/REAL_EXECUTION.md 准备 runtime/state/status/certs 四类宿主目录。
+name: qdjob-execution-real
+
+services:
+  executor:
+    image: ${REAL_EXECUTION_IMAGE:-qdjob-execution-real:0.1.0}
+    build:
+      context: .
+      dockerfile: Dockerfile.execution-real
+    command:
+      - serve
+      - --runner-manifest
+      - /etc/qdjob/runner.json
+      - --workdir
+      - /state
+      - --legacy-dir
+      - /app
+      - --expected-cron
+      - "${EXECUTION_CRON:-23 8 * * *}"
+    user: "${REAL_EXECUTION_UID:-1000}:${REAL_EXECUTION_GID:-1000}"
+    init: true
+    restart: unless-stopped
+    # 真实批次可能持续十几分钟甚至更久：先 pause、确认无在途任务后再 stop；超时强杀会留下 unknown。
+    stop_grace_period: "${REAL_EXECUTION_STOP_GRACE:-2h}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    tmpfs:
+      - /tmp:rw,nosuid,exec,size=256m
+    environment:
+      TZ: Asia/Shanghai
+      QDJOB_STATUS_DIR: /status
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      PYTHONIOENCODING: utf-8
+    volumes:
+      # 真实运行目录（config.json、cookies/、crontab.txt、logs/、temp/）。RW：
+      # 真实任务会刷新 cookies、回写 config.json、写日志与验证码临时文件。
+      - type: bind
+        source: ${REAL_EXECUTION_RUNTIME:-./execution-real-data/runtime}
+        target: /app
+        bind: {create_host_path: false}
+      # 候选端监督进程私有的执行库、锁、控制通道日志与运行标记。
+      - type: bind
+        source: ${REAL_EXECUTION_STATE:-./execution-real-data/state}
+        target: /state
+        bind: {create_host_path: false}
+      # 单向状态快照目录（execution.json），供报告网页只读挂载。
+      - type: bind
+        source: ${REAL_EXECUTION_STATUS:-./execution-real-data/status}
+        target: /status
+        bind: {create_host_path: false}
+      # runner manifest 固定 REQUESTS_CA_BUNDLE=/certs/ca-bundle.pem；缺此挂载或文件时 HTTPS 校验失败。
+      - type: bind
+        source: ${REAL_EXECUTION_CERTS:-./certs}
+        target: /certs
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD, python, execution_service.py, health, --workdir, /state]
+      interval: 15s
+      start_period: 10s
+      start_interval: 2s
+      timeout: 4s
+      retries: 3
+    logging:
+      options: {max-size: 5m, max-file: "3"}
+
+  # 本地验证码 sidecar（镜像来自 captcha_sidecar/，或设置 CAPTCHA_IMAGE 使用已有同契约镜像）。
+  # 与 executor 共用网络命名空间：监听 127.0.0.1:443（TLS），不向宿主机发布端口。
+  qdjob-tcap-shim:
+    image: ${CAPTCHA_IMAGE:-qdjob-tcap-shim:0.2.0}
+    network_mode: "service:executor"
+    # 主服务以受限 root 读取 TLS 私钥/验证码配置并绑定 443。它只保留此项工作必需的
+    # NET_BIND_SERVICE/DAC_READ_SEARCH/SETUID/SETGID capability；动态 TDC Node 由
+    # tdc_sandbox 降为 nobody，Landlock + seccomp 会阻断密钥路径、文件写入和网络 socket。
+    user: "0:0"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE, DAC_READ_SEARCH, SETUID, SETGID]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    tmpfs:
+      - /tmp:rw,nosuid,noexec,size=32m
+    volumes:
+      - type: bind
+        source: ${REAL_EXECUTION_CERTS:-./certs}
+        target: /certs
+        read_only: true
+        bind: {create_host_path: false}
+      # sidecar 只读读取运行目录 config.json 的 captcha_service 设置（视觉 API/模型/Key）。
+      - type: bind
+        source: ${REAL_EXECUTION_RUNTIME:-./execution-real-data/runtime}/config.json
+        target: /qdjob-data/config.json
+        read_only: true
+        bind: {create_host_path: false}
+    environment:
+      TZ: Asia/Shanghai
+      TCAP_SETTINGS_FILE: /qdjob-data/config.json
+      TCAP_TDC_TIMEOUT: "20"
+      TCAP_MAX_REQUEST_BODY: "12582912"
+      # 兼容旧生产 shim.env：视觉识别配置可从运行目录 config.json 的 captcha_service 读取；
+      # 若仍使用环境变量兜底，可由受保护的 env 文件注入，未设置时为空不会覆盖配置文件。
+      TCAP_VISION_BASE: "${TCAP_VISION_BASE:-}"
+      TCAP_VISION_MODEL: "${TCAP_VISION_MODEL:-}"
+      TCAP_VISION_KEY: "${TCAP_VISION_KEY:-}"
+      TCAP_VISION_TIMEOUT: "${TCAP_VISION_TIMEOUT:-150}"
+    mem_limit: 1g
+    memswap_limit: 1536m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsk https://127.0.0.1:443/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}

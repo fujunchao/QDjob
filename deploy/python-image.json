@@ -1,0 +1,8 @@
+{
+  "platform": "linux/amd64",
+  "python": "3.13.18-slim-trixie",
+  "manifest": "sha256:e123d49d13f666b842ae2b925bf30703910481c67c89edc0a6b42e09d2b2168d",
+  "id": "sha256:1027b00b5e347f838a953a6788820eaa24d51a61a13570020011bb85b86ae598",
+  "archive": "python-slim.tar",
+  "sha256": "8df26a4a263a748643f5df74f8b7acd50cda96978113ae7986ad321213341d26"
+}

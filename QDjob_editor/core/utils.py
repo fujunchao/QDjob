@@ -1,4 +1,4 @@
-import re, time
+import os, re, time
 import requests
 from core.enctrypt_qidian import *
 from core.logger import LoggerManager
@@ -10,21 +10,28 @@ except RuntimeError:
     logger = LoggerManager().setup_basic_logger()
     logger.info("utils模块: 初始化日志系统")
 
-def check_user_status(tokenid, usertype):
-    '''检查用户状态'''
-    url = 'https://janiquiz.dpdns.org/user/status'
-    params = {
-        'tokenid': tokenid,
-        'usertype': usertype
-    }
-    response = requests.get(url, params=params)
+CAPTCHA_SERVICE_BASE_ENV = "QDJOB_TCAP_BASE"
+DEFAULT_CAPTCHA_SERVICE_BASE = "https://127.0.0.1"
+
+
+def _captcha_service_base():
+    return os.environ.get(CAPTCHA_SERVICE_BASE_ENV, DEFAULT_CAPTCHA_SERVICE_BASE).rstrip("/")
+
+
+def check_user_status(tokenid=None, usertype=None):
+    '''检查本地验证码 sidecar 是否可用。
+
+    保留旧函数名与参数只为兼容旧调用方；不再访问上游 tokenid 状态接口。
+    '''
+    url = _captcha_service_base() + '/healthz'
+    response = requests.get(url, timeout=5)
     res_text = response.text
     logger.info(f"[check_user_status] 响应: {res_text}")
     res = response.json()
-    if response.status_code != 200:
-        logger.error(f"[check_user_status] 获取用户状态失败")
+    if response.status_code != 200 or not res.get("ok"):
+        logger.error("[check_user_status] 本地验证码服务不可用")
         return None
-    logger.info(f"[check_user_status] 获取用户状态成功")
+    logger.info("[check_user_status] 本地验证码服务可用")
     return res
 
 def solve_user(user_agent, cookies):

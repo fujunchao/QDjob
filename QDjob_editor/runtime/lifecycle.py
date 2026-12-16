@@ -16,6 +16,11 @@ _RESTART_ARGS = None
 _LAUNCH_CWD = None
 
 
+def is_compiled():
+    """判断当前是否为打包后运行（Nuitka / PyInstaller）。"""
+    return bool(getattr(sys.modules.get("__main__"), "__compiled__", False) or getattr(sys, "frozen", False))
+
+
 def set_restart_args(args):
     """由入口程序在切换工作目录前设置，用于后续重启进程。"""
     global _RESTART_ARGS

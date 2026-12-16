@@ -51,7 +51,7 @@ async function loadUsers() {
       '<td>' + u.push_services_count + '</td>' +
       '<td class="muted">' + (u.last_cookies_refresh_time || '从未') + '</td>' +
       '<td><div class="row">' +
-        '<button class="btn sm" data-act="check-user" data-u="' + UI.escapeHtml(u.username) + '">检测tokenid</button>' +
+        '<button class="btn sm" data-act="check-user" data-u="' + UI.escapeHtml(u.username) + '">检测验证码服务</button>' +
         '<button class="btn sm" data-act="check-login" data-u="' + UI.escapeHtml(u.username) + '">检测登录状态</button>' +
         '<button class="btn sm" data-act="check-risk" data-u="' + UI.escapeHtml(u.username) + '">检测账号风险</button>' +
         '<button class="btn sm" data-act="refresh" data-u="' + UI.escapeHtml(u.username) + '">刷新Cookies</button>' +
@@ -62,7 +62,7 @@ async function loadUsers() {
 }
 
 const ACT_LABEL = {
-  'check-user': '检测tokenid',
+  'check-user': '检测验证码服务',
   'check-login': '检测登录状态',
   'check-risk': '检测账号风险',
   'refresh': '刷新Cookies',
@@ -79,9 +79,8 @@ function renderPageStatus(res, username, kind) {
     return;
   }
   if (kind === 'user') {
-    UI.status(t, 'ok', '用户「' + username + '」tokenid 验证成功',
-      '有效期：<b>' + UI.escapeHtml(String(d.expire_time || '-')) + '</b>　剩余调用次数：<b>' +
-      UI.escapeHtml(String(d.remaining_calls !== undefined ? d.remaining_calls : '-')) + '</b>');
+    UI.status(t, 'ok', '用户「' + username + '」：' + (res.message || '本地验证码服务正常'),
+      '图形验证码由本地 sidecar 自动处理，无需 tokenid。');
     return;
   }
   if (kind === 'login') {
@@ -146,7 +145,6 @@ UI.qs('#add-user').addEventListener('click', function () {
   UI.openModal(
     '<h3>添加用户</h3>' +
     '<div class="field"><label>用户名</label><input type="text" id="nu-username" placeholder="2-20位，中文/字母/数字/下划线"></div>' +
-    '<div class="field"><label>tokenid</label><input type="text" id="nu-tokenid" placeholder="用于自动过图形验证，可留空"></div>' +
     '<div class="field"><label>cookies 自动刷新间隔（天）</label><input type="number" id="nu-interval" value="20" min="1"></div>' +
     '<div class="modal-actions"><button class="btn" id="nu-cancel">取消</button><button class="btn primary" id="nu-ok">创建</button></div>'
   );
@@ -154,7 +152,6 @@ UI.qs('#add-user').addEventListener('click', function () {
   UI.qs('#nu-ok').onclick = async function () {
     const payload = {
       username: UI.qs('#nu-username').value.trim(),
-      tokenid: UI.qs('#nu-tokenid').value.trim(),
       cookies_refresh_interval_days: parseInt(UI.qs('#nu-interval').value, 10) || 20,
       usertype: 'captcha',
     };

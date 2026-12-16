@@ -1,0 +1,1051 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>真实执行器管理 · QDjob</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=asset_version) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='real_admin.css', v=asset_version) }}">
+  <script>
+    // 全局配置：app.js 通过 window.APP 自动附带 CSRF Token
+    window.APP = {
+      csrfToken: "{{ csrf_token }}",
+      version: "{{ version }}",
+      author: "{{ author }}"
+    };
+    // 尽早应用主题，避免闪烁（与 base.html 保持一致）
+    (function () {
+      var t = localStorage.getItem('qdjob-theme') || 'auto';
+      document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
+</head>
+<body class="ra-page">
+  <!-- ===================== 顶栏（独立页面，不继承 base.html） ===================== -->
+  <header class="appbar ra-appbar">
+    <div class="brand ra-brand">
+      <span class="brand-mark" aria-hidden="true">QD</span>
+      <span class="ra-brand-text"><span class="ra-brand-title">QDjob</span> <span class="ra-brand-dot" aria-hidden="true">·</span> <span class="ra-brand-sub">真实执行器管理端</span></span>
+    </div>
+    <span class="badge ra-mode-badge"><span class="ra-dot" aria-hidden="true"></span>调度关闭 · 仅配置管理</span>
+    <div class="appbar-spacer"></div>
+    <button type="button" class="icon-btn ra-theme-btn" id="theme-btn" aria-label="切换主题" title="切换主题">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    </button>
+    <button type="button" class="btn ghost sm ra-logout" id="logout" title="退出当前登录">
+      <svg class="ra-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg><span class="ra-logout-text">退出登录</span>
+    </button>
+  </header>
+
+  <main class="ra-main">
+    <!-- ===================== 页面标题 ===================== -->
+    <div class="ra-hero">
+      <div class="ra-hero-main">
+        <h1 class="page-title ra-title">真实执行器管理</h1>
+        <p class="page-desc ra-desc">此入口只负责查看执行状态、配置概览与验证码视觉设置；不启动调度、不提供手动执行，也不修改账号、任务开关或运行日志。</p>
+      </div>
+      <div class="ra-hero-actions">
+        <button type="button" class="btn ra-refresh-btn" id="refresh-btn" title="重新读取执行概览与验证码设置">
+          <svg class="ra-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg><span class="ra-btn-label">刷新</span>
+        </button>
+        <span class="ra-refresh-hint">状态每 15 秒自动刷新</span>
+      </div>
+    </div>
+
+    <noscript>
+      <div class="ra-notice warn">
+        <span class="ra-notice-mark" aria-hidden="true">!</span>
+        <div class="ra-notice-body">
+          <div class="ra-notice-title">需要启用 JavaScript</div>
+          <div class="ra-notice-detail">执行状态、配置概览与验证码设置由页面脚本读取；请启用 JavaScript 后刷新页面。</div>
+        </div>
+      </div>
+    </noscript>
+
+    <div class="ra-overview" id="overview">
+      <!-- ===================== 01 执行状态 ===================== -->
+      <section class="ra-section" aria-labelledby="exec-heading">
+        <div class="ra-section-head">
+          <div class="ra-section-lead">
+            <span class="ra-section-idx" aria-hidden="true">01</span>
+            <h2 class="ra-section-title" id="exec-heading">执行状态</h2>
+            <span class="ra-section-hint">只读 · 展示执行器最近上报</span>
+          </div>
+          <span class="ra-updated" id="overview-updated">等待首次加载…</span>
+        </div>
+
+        <div class="ra-notice err" id="exec-alert" role="status" aria-live="polite" hidden>
+          <span class="ra-notice-mark" aria-hidden="true">!</span>
+          <div class="ra-notice-body">
+            <div class="ra-notice-title"></div>
+            <div class="ra-notice-detail"></div>
+          </div>
+        </div>
+
+        <div class="ra-status-grid" id="exec-status" role="group" aria-label="执行状态概览" aria-busy="true">
+          <!-- 候选状态 -->
+          <article class="ra-status-card" data-key="state" data-tone="mute">
+            <div class="ra-status-head">
+              <span class="ra-status-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              </span>
+              <span class="ra-status-label">候选状态</span>
+              <span class="tag mute" data-role="tag">加载中</span>
+            </div>
+            <div class="ra-state-value" data-role="value">加载中…</div>
+            <div class="ra-state-sub" data-role="sub">正在读取执行状态</div>
+          </article>
+
+          <!-- 最近批次 -->
+          <article class="ra-status-card" data-key="batch" data-tone="mute">
+            <div class="ra-status-head">
+              <span class="ra-status-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              </span>
+              <span class="ra-status-label">最近批次</span>
+              <span class="tag mute" data-role="tag">加载中</span>
+            </div>
+            <div class="ra-state-value" data-role="value">加载中…</div>
+            <div class="ra-state-sub" data-role="sub">正在读取批次状态</div>
+          </article>
+
+          <!-- 执行器版本 -->
+          <article class="ra-status-card ra-keep-value" data-key="runner" data-tone="mute">
+            <div class="ra-status-head">
+              <span class="ra-status-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>
+              </span>
+              <span class="ra-status-label">执行器版本</span>
+              <span class="tag mute" data-role="tag">加载中</span>
+            </div>
+            <div class="ra-state-value" data-role="value">加载中…</div>
+            <div class="ra-state-sub" data-role="sub">正在读取执行器上报信息</div>
+          </article>
+
+          <!-- 状态快照 -->
+          <article class="ra-status-card" data-key="freshness" data-tone="mute">
+            <div class="ra-status-head">
+              <span class="ra-status-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+              </span>
+              <span class="ra-status-label">状态快照</span>
+              <span class="tag mute" data-role="tag">加载中</span>
+            </div>
+            <div class="ra-state-value" data-role="value">加载中…</div>
+            <div class="ra-state-sub" data-role="sub">正在检查快照新鲜度</div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ===================== 02 运行配置概览 ===================== -->
+      <section class="ra-section" aria-labelledby="config-heading">
+        <div class="ra-section-head">
+          <div class="ra-section-lead">
+            <span class="ra-section-idx" aria-hidden="true">02</span>
+            <h2 class="ra-section-title" id="config-heading">运行配置概览</h2>
+            <span class="ra-section-hint">只读 · 不修改账号、任务开关与运行日志</span>
+          </div>
+        </div>
+
+        <div class="ra-panel" id="config-panel" aria-busy="true">
+          <div class="ra-loading" id="config-loading">
+            <span class="spinner" aria-hidden="true"></span><span>正在读取运行配置概览…</span>
+          </div>
+
+          <div class="ra-notice err" id="config-alert" role="status" aria-live="polite" hidden>
+            <span class="ra-notice-mark" aria-hidden="true">!</span>
+            <div class="ra-notice-body">
+              <div class="ra-notice-title"></div>
+              <div class="ra-notice-detail"></div>
+            </div>
+          </div>
+
+          <div id="config-main" hidden>
+            <div class="ra-stat-grid" id="config-summary">
+              <div class="ra-stat" data-stat="users">
+                <div class="ra-stat-label">用户数</div>
+                <div class="ra-stat-value ra-mono" data-role="value">—</div>
+                <div class="ra-stat-sub">配置文件中的用户账号</div>
+              </div>
+              <div class="ra-stat" data-stat="tasks">
+                <div class="ra-stat-label">已启用任务</div>
+                <div class="ra-stat-value ra-mono" data-role="value">—</div>
+                <div class="ra-stat-sub">已启用 / 任务总数</div>
+              </div>
+              <div class="ra-stat" data-stat="updated">
+                <div class="ra-stat-label">配置更新时间</div>
+                <div class="ra-stat-value ra-stat-value-time ra-mono" data-role="value">—</div>
+                <div class="ra-stat-sub" data-role="sub">本地时间</div>
+              </div>
+              <div class="ra-stat" data-stat="writable">
+                <div class="ra-stat-label">配置写入</div>
+                <div class="ra-stat-value ra-stat-value-sm" data-role="value">—</div>
+                <div class="ra-stat-sub" data-role="sub">验证码设置保存依赖此项</div>
+              </div>
+            </div>
+
+            <div class="ra-subhead">
+              <h3 class="ra-subtitle">用户与任务</h3>
+              <span class="ra-subhint">Cookies 列仅表示文件是否存在，不读取也不展示内容</span>
+            </div>
+            <div class="ra-table-wrap">
+              <table class="data ra-table">
+                <thead>
+                  <tr>
+                    <th scope="col">用户名</th>
+                    <th scope="col">已启用任务</th>
+                    <th scope="col">Cookies</th>
+                  </tr>
+                </thead>
+                <tbody id="config-users">
+                  <tr><td colspan="3" class="ra-empty">加载中…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="ra-cron" id="cron-box" hidden>
+            <div class="ra-cron-head">
+              <span class="ra-cron-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+              </span>
+              <h3 class="ra-subtitle">计划任务</h3>
+              <span class="tag mute" id="cron-tag">加载中</span>
+            </div>
+            <div class="ra-cron-body" id="cron-body"></div>
+          </div>
+
+          <div class="ra-panel-foot">
+            <span id="run-flags">调度器未启动 · 无手动执行入口</span>
+            <span class="ra-foot-sep" aria-hidden="true">·</span>
+            <span>本页仅展示状态与验证码设置，不修改账号、任务开关或运行日志</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================== 03 验证码识别设置 ===================== -->
+      <section class="ra-section" aria-labelledby="captcha-heading">
+        <div class="ra-section-head">
+          <div class="ra-section-lead">
+            <span class="ra-section-idx" aria-hidden="true">03</span>
+            <h2 class="ra-section-title">验证码识别设置</h2>
+            <span class="ra-section-hint">仅影响「点选」识别 · 保存后无需重启</span>
+          </div>
+        </div>
+
+        <div class="card ra-captcha-card">
+          <div class="ra-captcha-head">
+            <span class="ra-captcha-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+            </span>
+            <div>
+              <div class="card-title" id="captcha-heading">视觉识别接口</div>
+              <p class="ra-card-desc">本地验证码 sidecar 在「点选」验证时调用的 OpenAI 兼容视觉接口。</p>
+            </div>
+          </div>
+
+          <form id="captcha-form" class="ra-form" novalidate autocomplete="off">
+            <div class="ra-form-grid">
+              <div class="field">
+                <label for="cs-base">API 地址</label>
+                <input type="text" id="cs-base" name="vision_base" placeholder="https://your-vision-api.example/v1" autocomplete="off" spellcheck="false" inputmode="url">
+              </div>
+              <div class="field">
+                <label for="cs-model">模型名</label>
+                <input type="text" id="cs-model" name="vision_model" placeholder="vision-model-name" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="cs-key">API Key</label>
+                <input type="password" id="cs-key" name="vision_key" placeholder="未设置" autocomplete="new-password" spellcheck="false">
+                <span class="help">不回显已保存的密钥；留空保持不变。</span>
+              </div>
+              <div class="field">
+                <label for="cs-timeout">超时（秒）</label>
+                <input type="number" id="cs-timeout" name="vision_timeout" min="1" max="600" step="1" value="150" inputmode="numeric">
+                <span class="help">范围 1–600 秒，默认 150；留空按 150 提交。</span>
+              </div>
+            </div>
+
+            <div class="ra-helpbox" id="captcha-help">
+              <div class="ra-help-item">API Key 只保存在运行目录 <code>config.json</code> 的 <code>captcha_service</code>；页面不回显已保存的密钥，留空保持不变。</div>
+              <div class="ra-help-item">保存后 sidecar 在下一次点选识别时读取生效，无需重启容器。</div>
+              <div class="ra-help-item">滑块、TDC 与 PoW 均在本地完成，不走视觉接口；未配置 API 地址或模型时，点选会退回 OpenCV 启发式，成功率较低。</div>
+              <div class="ra-help-item">接口需兼容 OpenAI 的 <code>POST {base}/chat/completions</code>：提交提示图与候选图，并读取 <code>choices[0].message.content</code> 中的 <code>H1=C2 ...</code> 配对结果。</div>
+            </div>
+
+            <div class="ra-form-actions">
+              <button type="submit" class="btn primary" id="cs-save" disabled>保存</button>
+              <label class="ra-check" for="cs-clear">
+                <input type="checkbox" id="cs-clear" name="clear_vision_key">
+                <span>清除已保存的 API Key</span>
+              </label>
+            </div>
+            <div id="cs-status" class="ra-cs-status" role="status" aria-live="polite"></div>
+          </form>
+        </div>
+      </section>
+    </div>
+
+    <footer class="footer ra-footer">
+      <span>{{ project }} · 作者 {{ author }} · {{ version }}</span>
+      <span>本项目为个人项目，仅供学习交流使用，请勿用于非法用途。</span>
+    </footer>
+  </main>
+
+  <div class="toast-container" id="toast-container"></div>
+  <div class="modal-root" id="modal-root"></div>
+
+  <script src="{{ url_for('static', filename='app.js', v=asset_version) }}"></script>
+  <script>
+  /* ===================== 真实执行器管理端页面脚本 ===================== */
+  (function () {
+    'use strict';
+
+    // ---------- 基础状态 ----------
+    var state = {
+      overviewPromise: null,
+      refreshing: false,
+      saving: false,
+      settingsFailed: false,
+      freshnessFresh: false,
+      lastObservedMs: null
+    };
+
+    // ---------- 通用小工具：动态内容一律走 textContent ----------
+    function byId(id) { return document.getElementById(id); }
+
+    function el(tag, className, text) {
+      var node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined && text !== null) node.textContent = String(text);
+      return node;
+    }
+
+    function clearNode(node) {
+      if (!node) return;
+      while (node.firstChild) node.removeChild(node.firstChild);
+    }
+
+    function codeNode(text, extraClass) {
+      return el('code', 'ra-mono' + (extraClass ? ' ' + extraClass : ''), text);
+    }
+
+    function shortText(value, limit) {
+      var s = String(value);
+      return s.length > limit ? s.slice(0, limit) + '…' : s;
+    }
+
+    function toFiniteNumber(v) {
+      if (typeof v === 'number') return isFinite(v) ? v : null;
+      if (typeof v === 'string' && v.trim() !== '') {
+        var n = Number(v);
+        return isFinite(n) ? n : null;
+      }
+      return null;
+    }
+
+    // 把 unix 秒 / 毫秒 / ISO 时间字符串统一成毫秒时间戳；无效返回 null
+    function toEpochMs(v) {
+      if (v === null || v === undefined || v === '') return null;
+      var n = toFiniteNumber(v);
+      if (n !== null) {
+        if (n <= 0) return null;
+        if (n < 1e12) n = n * 1000; // 秒 → 毫秒（当前时间戳秒约 1.7e9）
+        var d = new Date(n);
+        return isNaN(d.getTime()) ? null : n;
+      }
+      if (typeof v === 'string') {
+        var parsed = Date.parse(v);
+        if (!isNaN(parsed)) return parsed;
+      }
+      return null;
+    }
+
+    function pad2(n) { return n < 10 ? '0' + n : String(n); }
+
+    function formatDateTime(date) {
+      return date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate()) +
+        ' ' + pad2(date.getHours()) + ':' + pad2(date.getMinutes()) + ':' + pad2(date.getSeconds());
+    }
+
+    function formatClock(date) {
+      return pad2(date.getHours()) + ':' + pad2(date.getMinutes()) + ':' + pad2(date.getSeconds());
+    }
+
+    // ---------- 提示条 ----------
+    function showNotice(box, type, title, detail) {
+      if (!box) return;
+      box.className = 'ra-notice ' + (type || 'info');
+      var mark = box.querySelector('.ra-notice-mark');
+      if (mark) mark.textContent = (type === 'err' || type === 'warn') ? '!' : 'i';
+      var t = box.querySelector('.ra-notice-title');
+      if (t) t.textContent = title || '';
+      var d = box.querySelector('.ra-notice-detail');
+      if (d) {
+        d.textContent = detail || '';
+        d.hidden = !detail;
+      }
+      box.hidden = false;
+    }
+
+    function hideNotice(box) { if (box) box.hidden = true; }
+
+    // ---------- 执行状态卡片 ----------
+    function cardNode(key) {
+      return document.querySelector('#exec-status .ra-status-card[data-key="' + key + '"]');
+    }
+
+    function tagClassForTone(tone) {
+      return ({ ok: 'ok', warn: 'warn', err: 'err', info: 'info', mute: 'mute' })[tone] || 'mute';
+    }
+
+    function setCard(key, opts) {
+      var card = cardNode(key);
+      if (!card) return;
+      opts = opts || {};
+      var tone = opts.tone || 'mute';
+      card.setAttribute('data-tone', tone);
+
+      var tag = card.querySelector('[data-role="tag"]');
+      if (tag) {
+        if (opts.tag) {
+          tag.textContent = String(opts.tag);
+          tag.className = 'tag ' + (opts.tagClass || tagClassForTone(tone)) + (opts.tagMono ? ' ra-tag-code' : '');
+          tag.hidden = false;
+        } else {
+          tag.hidden = true;
+        }
+      }
+
+      var value = card.querySelector('[data-role="value"]');
+      if (value) {
+        value.textContent = (opts.value !== undefined && opts.value !== null && opts.value !== '') ? String(opts.value) : '—';
+      }
+
+      var sub = card.querySelector('[data-role="sub"]');
+      if (sub) {
+        clearNode(sub);
+        sub.removeAttribute('title');
+        if (typeof opts.sub === 'function') opts.sub(sub);
+        else sub.textContent = opts.sub || '';
+      }
+    }
+
+    function agoText(ms) {
+      var sec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+      return sec + ' 秒前';
+    }
+
+    function tickFreshness() {
+      if (!state.freshnessFresh || state.lastObservedMs === null) return;
+      var card = cardNode('freshness');
+      if (!card) return;
+      var sub = card.querySelector('[data-role="sub"]');
+      if (sub) sub.textContent = agoText(state.lastObservedMs);
+    }
+
+    function renderRunner(ex) {
+      var runner = ex.runner;
+      if (!runner || typeof runner !== 'object') {
+        setCard('runner', { tone: 'mute', value: '未上报', sub: '尚未收到执行器上报信息' });
+        return;
+      }
+      var version = runner.version;
+      var sha = runner.artifact_sha256;
+      var hasVersion = version !== undefined && version !== null && String(version).trim() !== '';
+      var hasSha = sha !== undefined && sha !== null && String(sha).trim() !== '';
+
+      if (!hasVersion && !hasSha) {
+        setCard('runner', { tone: 'mute', value: '未上报', sub: '尚未收到执行器上报信息' });
+        return;
+      }
+
+      setCard('runner', {
+        tone: hasVersion ? 'ok' : 'warn',
+        tag: hasVersion ? '已上报' : '部分上报',
+        value: hasVersion ? String(version) : '版本未上报',
+        sub: function (box) {
+          if (hasSha) {
+            var full = String(sha);
+            box.appendChild(document.createTextNode('摘要 '));
+            var c = codeNode(full.slice(0, 12), 'ra-sha');
+            c.setAttribute('title', full);
+            box.appendChild(c);
+            if (!hasVersion) box.appendChild(document.createTextNode(' · 版本号未上报'));
+          } else {
+            box.textContent = '产物摘要未上报';
+          }
+        }
+      });
+    }
+
+    function renderBatch(ex) {
+      var raw = ex.batch;
+      if (raw === 'idle') {
+        setCard('batch', { tone: 'mute', tag: 'idle', tagMono: true, value: '空闲', sub: '当前没有执行中的批次' });
+        return;
+      }
+      if (raw === 'running') {
+        setCard('batch', { tone: 'info', tag: 'running', tagMono: true, value: '运行中', sub: '批次正在执行，状态将随自动刷新更新' });
+        return;
+      }
+      if (raw === 'closed') {
+        var exitNum = toFiniteNumber(ex.exit_code);
+        var hasExit = ex.exit_code !== null && ex.exit_code !== undefined && ex.exit_code !== '' && exitNum !== null;
+        if (hasExit && exitNum === 0) {
+          setCard('batch', { tone: 'ok', tag: 'closed', tagMono: true, value: '已结束', sub: function (box) {
+            box.appendChild(document.createTextNode('退出码 0 · '));
+            box.appendChild(el('span', 'ra-exit-ok', '正常退出'));
+          } });
+        } else if (hasExit) {
+          setCard('batch', { tone: 'err', tag: 'closed', tagMono: true, value: '已结束', sub: function (box) {
+            box.appendChild(document.createTextNode('退出码 ' + exitNum + ' · '));
+            box.appendChild(el('span', 'ra-exit-err', '异常退出'));
+          } });
+        } else {
+          setCard('batch', { tone: 'warn', tag: 'closed', tagMono: true, value: '已结束', sub: '已结束，但未上报退出码' });
+        }
+        return;
+      }
+      if (raw === 'unknown') {
+        setCard('batch', { tone: 'warn', tag: 'unknown', tagMono: true, value: '状态未知', sub: '执行器上报了未知的批次状态' });
+        return;
+      }
+      if (raw === 'start_error') {
+        setCard('batch', { tone: 'err', tag: 'start_error', tagMono: true, value: '启动失败', sub: '批次启动失败，请检查执行器侧日志' });
+        return;
+      }
+      var hasRaw = raw !== undefined && raw !== null && raw !== '';
+      setCard('batch', {
+        tone: 'warn',
+        tag: '未知',
+        value: '状态未知',
+        sub: hasRaw ? '未识别的 batch：' + shortText(raw, 60) : '执行器未上报批次状态'
+      });
+    }
+
+    function renderFreshness(ex) {
+      var observedMs = toEpochMs(ex.observed);
+      state.freshnessFresh = true;
+      state.lastObservedMs = observedMs;
+      setCard('freshness', {
+        tone: 'ok', tag: 'fresh', tagMono: true, value: '最新',
+        sub: function (box) {
+          if (observedMs === null) {
+            box.textContent = '观测时间未上报';
+            return;
+          }
+          box.textContent = agoText(observedMs);
+          box.setAttribute('title', '最近观测：' + formatDateTime(new Date(observedMs)));
+        }
+      });
+    }
+
+    function renderExecution(ex) {
+      var alertBox = byId('exec-alert');
+      hideNotice(alertBox);
+
+      if (!ex || typeof ex !== 'object') {
+        state.freshnessFresh = false;
+        state.lastObservedMs = null;
+        setCard('state', { tone: 'mute', value: '—', sub: '未返回执行状态数据' });
+        setCard('batch', { tone: 'mute', value: '—', sub: '未返回执行状态数据' });
+        setCard('runner', { tone: 'mute', value: '未上报', sub: '尚未收到执行器上报信息' });
+        setCard('freshness', { tone: 'err', value: '—', sub: '后端响应中缺少 execution 数据' });
+        showNotice(alertBox, 'err', '未返回执行状态', '后端响应中缺少 execution 数据，无法展示执行状态。');
+        return;
+      }
+
+      var av = ex.availability;
+
+      // availability 非 fresh 时只信任 availability 字段，不展示其它可能过期的字段
+      if (av !== 'fresh') {
+        state.freshnessFresh = false;
+        state.lastObservedMs = null;
+        var pendingSub = '等待可用的状态快照';
+        if (av === 'stale') pendingSub = '状态快照已过期，暂不展示';
+        else if (av === 'unavailable') pendingSub = '状态快照不可用，暂不展示';
+        else if (av === 'disabled') pendingSub = '未配置状态目录，未接入状态快照';
+
+        setCard('state', { tone: 'mute', value: '—', sub: pendingSub });
+        setCard('batch', { tone: 'mute', value: '—', sub: pendingSub });
+        setCard('runner', { tone: 'mute', value: '未上报', sub: '尚未收到执行器上报信息' });
+
+        if (av === 'stale') {
+          setCard('freshness', { tone: 'warn', tag: 'stale', tagMono: true, value: '已过期', sub: '快照超出有效期，不能作为实时状态' });
+          showNotice(alertBox, 'warn', '状态快照已过期，不能当作实时状态', '执行服务可能已停止上报或暂时失联；页面会在下一次自动刷新时重试。');
+        } else if (av === 'unavailable') {
+          setCard('freshness', { tone: 'err', tag: 'unavailable', tagMono: true, value: '不可用', sub: '未能读取状态快照，不能作为实时状态' });
+          showNotice(alertBox, 'err', '状态快照不可用，不能当作实时状态', '执行服务可能尚未启动，或状态目录暂不可访问；页面会在下一次自动刷新时重试。');
+        } else if (av === 'disabled') {
+          setCard('freshness', { tone: 'mute', tag: 'disabled', tagMono: true, value: '未接入', sub: '未配置状态目录' });
+          showNotice(alertBox, 'info', '未接入状态快照', '当前未配置状态目录，无法展示实时执行状态；配置概览与验证码设置不受影响。');
+        } else {
+          var avRaw = (av === undefined || av === null || av === '') ? '（空）' : av;
+          setCard('freshness', { tone: 'err', tag: '未知', value: '未知', sub: '未识别的 availability：' + shortText(avRaw, 60) });
+          showNotice(alertBox, 'err', '状态快照状态未知，不能当作实时状态', '执行器返回了无法识别的 availability 值；请检查后端与前端版本是否匹配。');
+        }
+        return;
+      }
+
+      // ---------- fresh：完整执行状态 ----------
+      var rawState = ex.state;
+      var stateTone = 'err';
+      var stateLabel = '未知';
+      var stateTag = '未知';
+      var stateTagMono = false;
+      if (rawState === 'active') { stateTone = 'ok'; stateLabel = '已激活'; stateTag = 'active'; stateTagMono = true; }
+      else if (rawState === 'paused') { stateTone = 'mute'; stateLabel = '已暂停'; stateTag = 'paused'; stateTagMono = true; }
+      else if (rawState === 'draining') { stateTone = 'warn'; stateLabel = '排空中'; stateTag = 'draining'; stateTagMono = true; }
+
+      var modeMap = { executable: '可执行', simulation: '模拟' };
+      var modeText = '';
+      if (ex.mode !== undefined && ex.mode !== null && ex.mode !== '') {
+        var modeRaw = String(ex.mode);
+        modeText = '模式：' + (modeMap[modeRaw] ? modeMap[modeRaw] + '（' + modeRaw + '）' : shortText(modeRaw, 40));
+      }
+
+      setCard('state', {
+        tone: stateTone, tag: stateTag, tagMono: stateTagMono, value: stateLabel,
+        sub: function (box) {
+          if (stateTagMono) {
+            box.appendChild(document.createTextNode('state：' + rawState));
+          } else {
+            var stateRawText = (rawState === undefined || rawState === null || rawState === '') ? '（空）' : rawState;
+            box.appendChild(document.createTextNode('未识别的 state：' + shortText(stateRawText, 80)));
+          }
+          if (modeText) box.appendChild(document.createTextNode(' · ' + modeText));
+        }
+      });
+
+      renderBatch(ex);
+      renderRunner(ex);
+      renderFreshness(ex);
+    }
+
+    // ---------- 运行配置概览 ----------
+    function statNode(name) {
+      return document.querySelector('#config-summary .ra-stat[data-stat="' + name + '"]');
+    }
+
+    function statPart(name, selector) {
+      var n = statNode(name);
+      return n ? n.querySelector(selector) : null;
+    }
+
+    function setStat(name, text, subText) {
+      var v = statPart(name, '[data-role="value"]');
+      if (v) v.textContent = text;
+      var s = statPart(name, '[data-role="sub"]');
+      if (s && subText !== undefined) s.textContent = subText;
+    }
+
+    function fillUsers(users) {
+      var tbody = byId('config-users');
+      if (!tbody) return;
+      clearNode(tbody);
+      var list = Array.isArray(users) ? users : [];
+      if (!list.length) {
+        var trEmpty = el('tr');
+        var tdEmpty = el('td', 'ra-empty', '尚无用户');
+        tdEmpty.colSpan = 3;
+        trEmpty.appendChild(tdEmpty);
+        tbody.appendChild(trEmpty);
+        return;
+      }
+      list.forEach(function (u) {
+        u = (u && typeof u === 'object') ? u : {};
+        var tr = el('tr');
+
+        var username = (u.username === undefined || u.username === null || u.username === '') ? '—' : String(u.username);
+        tr.appendChild(el('td', 'ra-cell-user', username));
+
+        var enabled = (u.enabled_tasks === undefined || u.enabled_tasks === null) ? '—' : String(u.enabled_tasks);
+        var total = (u.total_tasks === undefined || u.total_tasks === null) ? '—' : String(u.total_tasks);
+        tr.appendChild(el('td', 'ra-mono ra-cell-tasks', enabled + '/' + total));
+
+        var tdCookie = el('td', 'ra-cell-cookie');
+        var ck;
+        if (u.cookies === undefined || u.cookies === null) {
+          ck = el('span', 'tag mute ra-cookie-tag', '未知');
+          ck.title = '未提供 Cookies 状态';
+        } else if (u.cookies) {
+          ck = el('span', 'tag ok ra-cookie-tag', '有');
+          ck.title = 'Cookies 文件存在';
+        } else {
+          ck = el('span', 'tag warn ra-cookie-tag', '无');
+          ck.title = 'Cookies 文件不存在';
+        }
+        tdCookie.appendChild(ck);
+        tr.appendChild(tdCookie);
+        tbody.appendChild(tr);
+      });
+    }
+
+    function fillConfigSummary(cfg, users) {
+      // 用户数：优先 user_count，缺失时用 users 列表长度兜底
+      var userCount = (cfg.user_count !== undefined && cfg.user_count !== null) ? String(cfg.user_count) : String(users.length);
+      setStat('users', userCount);
+
+      // 已启用任务 / 任务总数
+      var enabledCount = (cfg.enabled_task_count === undefined || cfg.enabled_task_count === null) ? '—' : String(cfg.enabled_task_count);
+      var totalCount = (cfg.task_count === undefined || cfg.task_count === null) ? '—' : String(cfg.task_count);
+      setStat('tasks', enabledCount + '/' + totalCount);
+
+      // 配置文件更新时间（unix 秒 → 本地时间）
+      var updatedMs = toEpochMs(cfg.updated_at);
+      var updatedText = updatedMs === null ? '未提供更新时间' : '本地时间';
+      setStat('updated', updatedMs === null ? '—' : formatDateTime(new Date(updatedMs)), updatedText);
+      var updatedEl = statPart('updated', '[data-role="value"]');
+      if (updatedEl) {
+        if (updatedMs === null) updatedEl.removeAttribute('title');
+        else updatedEl.setAttribute('title', formatDateTime(new Date(updatedMs)) + '（本地时间）');
+      }
+
+      // 是否可写：不可写时用警告色并提示无法保存设置
+      var writable = cfg.writable === true;
+      var wTile = statNode('writable');
+      if (wTile) wTile.setAttribute('data-tone', writable ? 'ok' : 'warn');
+      setStat('writable', writable ? '可写' : '不可写', writable ? '可保存验证码设置' : '不可写，无法保存设置');
+    }
+
+    function renderCron(cron) {
+      var body = byId('cron-body');
+      var tag = byId('cron-tag');
+      if (!body || !tag) return;
+      clearNode(body);
+
+      if (!cron || typeof cron !== 'object' || cron.available !== true) {
+        tag.textContent = '未启用';
+        tag.className = 'tag mute';
+        body.appendChild(el('div', 'ra-empty-inline', '未找到有效计划文件'));
+        return;
+      }
+
+      var expr = (cron.expression === undefined || cron.expression === null || cron.expression === '') ? '—' : String(cron.expression);
+      var expected = (cron.expected === undefined || cron.expected === null || cron.expected === '') ? '' : String(cron.expected);
+      var hasExpected = expected !== '';
+
+      var row = el('div', 'ra-cron-row');
+      row.appendChild(el('span', 'ra-cron-label', '当前表达式'));
+      row.appendChild(codeNode(expr, 'ra-cron-expr'));
+      body.appendChild(row);
+
+      if (cron.matches === false) {
+        tag.textContent = '不一致';
+        tag.className = 'tag warn';
+        var warn = el('div', 'ra-cron-warn');
+        warn.appendChild(el('span', 'ra-cron-warn-mark', '!'));
+        var warnText = el('span', '');
+        warnText.appendChild(document.createTextNode('与当前执行器期望不一致（期望 '));
+        if (hasExpected) warnText.appendChild(codeNode(expected));
+        warnText.appendChild(document.createTextNode('）'));
+        warn.appendChild(warnText);
+        body.appendChild(warn);
+      } else if (cron.matches === true) {
+        tag.textContent = '一致';
+        tag.className = 'tag ok';
+        if (hasExpected) {
+          var okRow = el('div', 'ra-cron-meta');
+          okRow.appendChild(document.createTextNode('与当前执行器期望一致（期望 '));
+          okRow.appendChild(codeNode(expected));
+          okRow.appendChild(document.createTextNode('）'));
+          body.appendChild(okRow);
+        } else {
+          body.appendChild(el('div', 'ra-cron-meta', '与当前执行器期望一致'));
+        }
+      } else if (hasExpected) {
+        tag.textContent = '待校验';
+        tag.className = 'tag mute';
+        var expRow = el('div', 'ra-cron-meta');
+        expRow.appendChild(document.createTextNode('当前执行器期望：'));
+        expRow.appendChild(codeNode(expected));
+        expRow.appendChild(document.createTextNode('（尚未校验一致性）'));
+        body.appendChild(expRow);
+      } else {
+        tag.textContent = '已配置';
+        tag.className = 'tag info';
+        body.appendChild(el('div', 'ra-cron-meta', '尚未校验与当前执行器期望是否一致'));
+      }
+    }
+
+    function renderConfig(data) {
+      var loading = byId('config-loading');
+      var main = byId('config-main');
+      var cronBox = byId('cron-box');
+      var alertBox = byId('config-alert');
+      var panel = byId('config-panel');
+
+      hideNotice(alertBox);
+      if (loading) loading.hidden = true;
+      if (panel) panel.setAttribute('aria-busy', 'false');
+
+      // 调度器 / 手动执行恒为关闭，这里按后端返回值展示
+      var flags = byId('run-flags');
+      if (flags) {
+        flags.textContent = (data.scheduler === true ? '调度器已启动' : '调度器未启动') + ' · ' +
+          (data.manual_execution === true ? '提供手动执行入口' : '无手动执行入口');
+      }
+
+      var cfg = data.config;
+      var valid = !!(cfg && typeof cfg === 'object' && cfg.valid === true);
+
+      if (!valid) {
+        if (main) main.hidden = true;
+        var detail;
+        if (cfg && typeof cfg === 'object' && cfg.error) detail = String(cfg.error);
+        else if (cfg && typeof cfg === 'object') detail = '配置文件未通过校验，无法展示用户与任务信息。';
+        else detail = '后端响应中缺少 config 数据。';
+        showNotice(alertBox, 'err', '运行配置不可读', detail);
+      } else {
+        var users = Array.isArray(cfg.users) ? cfg.users : (Array.isArray(data.users) ? data.users : []);
+        if (main) main.hidden = false;
+        fillConfigSummary(cfg, users);
+        fillUsers(users);
+      }
+
+      // 计划任务与 config 是否可读相互独立
+      if (cronBox) cronBox.hidden = false;
+      renderCron(data.cron);
+    }
+
+    function renderOverview(data) {
+      data = data || {};
+      renderExecution(data.execution);
+      renderConfig(data);
+      var busy = byId('exec-status');
+      if (busy) busy.setAttribute('aria-busy', 'false');
+      var updated = byId('overview-updated');
+      if (updated) updated.textContent = '最近刷新 ' + formatClock(new Date());
+    }
+
+    function renderOverviewError(message) {
+      state.freshnessFresh = false;
+      state.lastObservedMs = null;
+      var msg = message || '未知错误';
+
+      var execAlert = byId('exec-alert');
+      showNotice(execAlert, 'err', '无法读取执行概览', msg);
+      setCard('state', { tone: 'mute', value: '—', sub: '执行状态暂不可用' });
+      setCard('batch', { tone: 'mute', value: '—', sub: '执行状态暂不可用' });
+      setCard('runner', { tone: 'mute', value: '未上报', sub: '未能读取执行器上报信息' });
+      setCard('freshness', { tone: 'mute', value: '—', sub: '未能读取状态快照' });
+
+      var loading = byId('config-loading');
+      if (loading) loading.hidden = true;
+      var main = byId('config-main');
+      if (main) main.hidden = true;
+      var cronBox = byId('cron-box');
+      if (cronBox) cronBox.hidden = true;
+      var panel = byId('config-panel');
+      if (panel) panel.setAttribute('aria-busy', 'false');
+      showNotice(byId('config-alert'), 'err', '无法读取运行配置', msg);
+      var flags = byId('run-flags');
+      if (flags) flags.textContent = '运行状态暂不可用';
+
+      var busy = byId('exec-status');
+      if (busy) busy.setAttribute('aria-busy', 'false');
+      var updated = byId('overview-updated');
+      if (updated) updated.textContent = '读取失败 · ' + formatClock(new Date());
+    }
+
+    async function doLoadOverview() {
+      var res;
+      try {
+        res = await UI.api('GET', '/api/overview', undefined, { silent: true });
+      } catch (e) {
+        if (e && e.message === 'unauthorized') renderOverviewError('登录已失效，正在跳转登录页…');
+        else renderOverviewError('网络请求失败：' + ((e && e.message) || '无法连接后端服务'));
+        return false;
+      }
+      if (!res || res.ok !== true || !res.data || typeof res.data !== 'object') {
+        renderOverviewError((res && res.message) || '后端返回了无法识别的数据');
+        return false;
+      }
+      try {
+        renderOverview(res.data);
+        return true;
+      } catch (err) {
+        renderOverviewError('概览数据解析失败：' + ((err && err.message) || '未知错误'));
+        return false;
+      }
+    }
+
+    function loadOverview() {
+      if (state.overviewPromise) return state.overviewPromise;
+      var p = doLoadOverview();
+      state.overviewPromise = p;
+      p.then(function () {
+        if (state.overviewPromise === p) state.overviewPromise = null;
+      }, function () {
+        if (state.overviewPromise === p) state.overviewPromise = null;
+      });
+      return p;
+    }
+
+    // ---------- 验证码识别设置 ----------
+    function syncSaveButton() {
+      var btn = byId('cs-save');
+      if (!btn) return;
+      btn.disabled = !!state.saving || !!state.settingsFailed;
+    }
+
+    function setSavingUi(saving) {
+      var btn = byId('cs-save');
+      if (!btn) return;
+      btn.textContent = saving ? '保存中…' : '保存';
+      if (saving) btn.setAttribute('aria-busy', 'true');
+      else btn.removeAttribute('aria-busy');
+      syncSaveButton();
+    }
+
+    async function loadCaptchaSettings(opts) {
+      opts = opts || {};
+      var res;
+      try {
+        res = await UI.api('GET', '/api/captcha-settings', undefined, { silent: true });
+      } catch (e) {
+        state.settingsFailed = true;
+        syncSaveButton();
+        if (e && e.message === 'unauthorized') {
+          UI.status('#cs-status', 'err', '登录已失效，正在跳转登录页…');
+        } else {
+          UI.status('#cs-status', 'err', '读取验证码设置失败', '无法连接后端服务，请稍后点击「刷新」重试。');
+        }
+        return false;
+      }
+
+      if (!res || res.ok !== true) {
+        state.settingsFailed = true;
+        syncSaveButton();
+        UI.status('#cs-status', 'err', (res && res.message) || '读取验证码设置失败', '请检查运行目录 config.json 是否可读；修复后可点击「刷新」重试。');
+        return false;
+      }
+
+      var d = (res.data && typeof res.data === 'object') ? res.data : {};
+      var hadError = state.settingsFailed;
+
+      byId('cs-base').value = (d.vision_base === undefined || d.vision_base === null) ? '' : String(d.vision_base);
+      byId('cs-model').value = (d.vision_model === undefined || d.vision_model === null) ? '' : String(d.vision_model);
+      byId('cs-timeout').value = (d.vision_timeout === undefined || d.vision_timeout === null || d.vision_timeout === '') ? 150 : d.vision_timeout;
+      byId('cs-key').value = ''; // 密钥永不回显
+      byId('cs-key').placeholder = d.vision_key_set ? '已保存；留空保持不变' : '未设置';
+      byId('cs-clear').checked = false;
+
+      state.settingsFailed = false;
+      syncSaveButton();
+      // 只在前一次读取失败时清除错误提示；保存成功提示在重新读取后保留
+      if (hadError && !opts.keepStatus) UI.clearStatus('#cs-status');
+      return true;
+    }
+
+    async function saveCaptchaSettings(ev) {
+      if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+      if (state.saving || state.settingsFailed) return;
+
+      state.saving = true;
+      setSavingUi(true);
+
+      var payload = {
+        vision_base: byId('cs-base').value.trim(),
+        vision_model: byId('cs-model').value.trim(),
+        vision_timeout: parseInt(byId('cs-timeout').value, 10) || 150
+      };
+      var key = byId('cs-key').value.trim();
+      if (key) payload.vision_key = key;
+      if (byId('cs-clear').checked) payload.clear_vision_key = true;
+
+      try {
+        var res = await UI.api('PUT', '/api/captcha-settings', payload, { silent: true });
+        if (!res || res.ok !== true) {
+          UI.status('#cs-status', 'err', (res && res.message) || '保存失败');
+        } else {
+          UI.status('#cs-status', 'ok', res.message || '验证码设置已保存', 'sidecar 将在下一次点选识别时读取新设置，无需重启容器。');
+          UI.toast(res.message || '验证码设置已保存', 'ok');
+          // 保存后重新读取设置，并同步刷新概览（config.json 已更新）
+          await Promise.all([loadCaptchaSettings({ keepStatus: true }), loadOverview()]);
+        }
+      } catch (e) {
+        if (e && e.message === 'unauthorized') {
+          UI.status('#cs-status', 'err', '登录已失效，正在跳转登录页…');
+        } else {
+          UI.status('#cs-status', 'err', '保存失败：无法连接后端服务，请稍后重试');
+        }
+      } finally {
+        state.saving = false;
+        setSavingUi(false);
+      }
+    }
+
+    // ---------- 刷新 / 退出登录 ----------
+    async function refreshAll() {
+      if (state.refreshing) return;
+      state.refreshing = true;
+      var btn = byId('refresh-btn');
+      var label = btn ? btn.querySelector('.ra-btn-label') : null;
+      if (btn) {
+        btn.disabled = true;
+        btn.setAttribute('aria-busy', 'true');
+      }
+      if (label) label.textContent = '刷新中…';
+      try {
+        // 手动刷新同时重读概览与验证码设置；自动刷新只拉取 overview
+        await Promise.all([loadOverview(), loadCaptchaSettings()]);
+      } finally {
+        state.refreshing = false;
+        if (btn) {
+          btn.disabled = false;
+          btn.removeAttribute('aria-busy');
+        }
+        if (label) label.textContent = '刷新';
+      }
+    }
+
+    async function logout() {
+      var btn = byId('logout');
+      if (!btn || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        var res = await UI.api('POST', '/api/auth/logout', undefined, { silent: true });
+        if (res && res.ok) {
+          window.location.replace('/login');
+          return;
+        }
+        UI.toast((res && res.message) || '退出登录失败，请重试', 'err');
+      } catch (e) {
+        if (e && e.message === 'unauthorized') {
+          window.location.replace('/login');
+          return;
+        }
+        UI.toast('退出登录失败，请稍后重试', 'err');
+      }
+      btn.disabled = false;
+    }
+
+    // ---------- 初始化 ----------
+    function init() {
+      var form = byId('captcha-form');
+      if (form) form.addEventListener('submit', saveCaptchaSettings);
+      var logoutBtn = byId('logout');
+      if (logoutBtn) logoutBtn.addEventListener('click', logout);
+      var refreshBtn = byId('refresh-btn');
+      if (refreshBtn) refreshBtn.addEventListener('click', refreshAll);
+
+      // 初始并行加载 overview 与 captcha-settings
+      refreshAll();
+      // 每 15 秒自动刷新 overview（不触碰设置表单）
+      window.setInterval(function () { loadOverview(); }, 15000);
+      // 每秒刷新「N 秒前」的相对时间显示（纯本地计算）
+      window.setInterval(tickFreshness, 1000);
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', init);
+    } else {
+      init();
+    }
+  })();
+  </script>
+</body>
+</html>

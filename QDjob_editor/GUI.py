@@ -361,7 +361,7 @@ class ConfigEditor:
         ttk.Button(btn_frame, text="删除用户", style="Accent.TButton",
                 command=self.remove_user).pack(fill="x", pady=2)
         
-        ttk.Button(btn_frame, text="tokenid状态", style="Accent.TButton",
+        ttk.Button(btn_frame, text="验证码服务状态", style="Accent.TButton",
             command=self.check_user_status_for_selected_user).pack(fill="x", pady=2)
         
         ttk.Button(btn_frame, text="检测登录状态", style="Accent.TButton",
@@ -414,7 +414,7 @@ class ConfigEditor:
             row=1, column=0, sticky="w", padx=5, pady=2)
         
         # 添加声明文本
-        ttk.Label(author_frame, text="图形验证码自动处理功能需要获取tokenid，您可以在我的咸鱼上购买", font=self.small_font, ).grid(
+        ttk.Label(author_frame, text="图形验证码由本地验证码 sidecar 自动处理，无需 tokenid 或付费服务。", font=self.small_font, ).grid(
             row=2, column=0, sticky="w", padx=5, pady=2)
 
         # 创建超链接标签
@@ -425,10 +425,6 @@ class ConfigEditor:
         telegram_link = ttk.Label(author_frame, text="Telegram: https://t.me/+6xMW_7YK0o1jMDE1",
                             foreground="blue", cursor="hand2", font=self.small_font)
         telegram_link.grid(row=3, column=1, sticky="w", padx=5, pady=2)
-
-        xianyu_link = ttk.Label(author_frame, text="咸鱼: https://www.goofish.com/item?id=1000811249803",
-                            foreground="blue", cursor="hand2", font=self.small_font)
-        xianyu_link.grid(row=5, column=0, sticky="w", padx=5, pady=2)
 
         # 绑定超链接点击事件
         def callback(event):
@@ -483,45 +479,23 @@ class ConfigEditor:
             ))
 
     def check_user_status_for_selected_user(self):
-        """检查用户状态"""
+        """检查本地验证码 sidecar 是否可用。"""
         selected = self.user_list.selection()
         if not selected:
             messagebox.showwarning("警告", "请先选择一个用户")
             return
-        
         index = self.user_list.index(selected[0])
         user = self.users_data[index]
         username = user["username"]
-        
-        # 检查tokenid状态
-        tokenid = user.get("tokenid", "")
-        if not tokenid:
-            messagebox.showwarning("警告", f"用户 '{username}' 的tokenid未配置")
-            return
-        
-        # 检测usertype状态
-        usertype = user.get("usertype", "")
-        if not usertype:
-            messagebox.showwarning("警告", f"用户 '{username}' 的usertype未配置")
-            return
         try:
-            data = check_user_status(tokenid, usertype)
+            data = check_user_status()
             if not data:
-                messagebox.showwarning("警告", f"用户 '{username}' 的tokenid验证失败\n请检查日志")
+                messagebox.showwarning("警告", f"用户 '{username}' 的本地验证码服务不可用\n请检查 sidecar 是否启动")
                 return
-            expire_time = data.get("expire_time", "")
-            remaining_calls = data.get("remaining_calls", "")
-            if expire_time == "2099-01-01 00:00:00":
-                expire_time = "无限制"
-            if remaining_calls == -1:
-                remaining_calls = "无限制"
-            messagebox.showinfo("用户信息", f"用户 '{username}' 的tokenid已验证成功\n有效期: {expire_time}\n剩余调用次数: {remaining_calls}")
-            return
+            messagebox.showinfo("验证码服务", f"用户 '{username}' 的本地验证码服务正常\n无需 tokenid")
         except Exception as e:
-            messagebox.showwarning("警告", f"用户 '{username}' 的usertype验证失败: {e}")
+            messagebox.showwarning("警告", f"检测本地验证码服务失败: {e}")
             return
-        
-
 
     def check_login_status_for_selected_user(self):
         """检测选中用户的登录状态"""
@@ -2069,11 +2043,11 @@ class ConfigEditor:
                 style="Help.TLabel").grid(row=3, column=2, sticky="w")
 
         # ====tokenid输入====
-        ttk.Label(form_frame, text="tokenid:").grid(row=4, column=0, sticky="w")
+        ttk.Label(form_frame, text="旧版 tokenid（可留空）:").grid(row=4, column=0, sticky="w")
         tokenid_var = tk.StringVar()
         ttk.Entry(form_frame, textvariable=tokenid_var, style="Custom.TEntry").grid(
             row=4, column=1, sticky="ew", padx=5)
-        ttk.Label(form_frame, text="* 用于自动过图形验证，可在我的网站或者咸鱼上获取", 
+        ttk.Label(form_frame, text="* 旧版兼容项，可留空；本地验证码服务无需 tokenid",
                 style="Help.TLabel").grid(row=4, column=2, sticky="w")
 
         # ====cookies自动刷新间隔====
@@ -2836,11 +2810,11 @@ class ConfigEditor:
                 style="Help.TLabel").grid(row=3, column=2, sticky="w")
 
         # ====tokenid输入====
-        ttk.Label(form_frame, text="tokenid:").grid(row=4, column=0, sticky="w")
+        ttk.Label(form_frame, text="旧版 tokenid（可留空）:").grid(row=4, column=0, sticky="w")
         self.tokenid_var = tk.StringVar(value=user.get("tokenid", ""))
         ttk.Entry(form_frame, textvariable=self.tokenid_var, style="Custom.TEntry").grid(
             row=4, column=1, sticky="ew", padx=5)
-        ttk.Label(form_frame, text="* 用于自动过图形验证，可在我的网站或者咸鱼上获取", 
+        ttk.Label(form_frame, text="* 旧版兼容项，可留空；本地验证码服务无需 tokenid",
                 style="Help.TLabel").grid(row=4, column=2, sticky="w")
 
         # ====cookies自动刷新间隔====

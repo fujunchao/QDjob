@@ -24,7 +24,6 @@
     <div class="grid cols-2">
       <div class="field"><label>用户名</label><input type="text" id="u-username"></div>
       <div class="field"><label>用户类型</label><input type="text" id="u-usertype" value="captcha" readonly></div>
-      <div class="field"><label>tokenid（可选）</label><input type="text" id="u-tokenid" placeholder="用于自动过图形验证，可在咸鱼获取"></div>
       <div class="field"><label>cookies 自动刷新间隔（天）</label><input type="number" id="u-interval" min="1" value="20"></div>
     </div>
     <!-- <p class="help muted">User Agent 与 ibex 属于登录凭据，请到「登录」页的“手动填写 Cookies”中配置。</p> -->
@@ -37,13 +36,13 @@
   <div class="card">
     <div class="card-title">🔎 状态检测</div>
     <div class="btn-row">
-      <button class="btn" id="check-user">检测 tokenid</button>
+      <button class="btn" id="check-user">检测验证码服务</button>
       <button class="btn" id="check-login">检测登录状态</button>
       <button class="btn" id="check-risk">检测账号风险</button>
       <button class="btn" id="refresh-cookies">刷新 Cookies</button>
     </div>
     <p class="help muted mt-8">
-      · <strong>检测 tokenid</strong>：验证 tokenid 的有效期与剩余调用次数（旧版“检测令牌”）<br>
+      · <strong>检测验证码服务</strong>：检查本地 sidecar 是否可用（无需 tokenid）<br>
       · <strong>检测登录状态</strong>：<b>仅</b>检测基础 cookies 有效性（用户资料接口返回昵称）<br>
       · <strong>检测账号风险</strong>：检测更全面——除基础有效性外，还会检测福利中心接口与账号风控等级（BanId）<br>
       · <strong>刷新 Cookies</strong>：重新登录 druidv6 获取新的 cmfuToken
@@ -245,7 +244,6 @@ async function loadUser() {
   const u = currentUser;
   UI.qs('#u-username').value = u.username || '';
   UI.qs('#u-usertype').value = u.usertype || 'captcha';
-  UI.qs('#u-tokenid').value = u.tokenid || '';
   UI.qs('#u-interval').value = u.cookies_refresh_interval_days || 20;
   UI.qs('#m-ua').value = u.user_agent || '';
   UI.qs('#m-ibex').value = u.ibex || '';
@@ -275,7 +273,6 @@ UI.qs('#save-basic').addEventListener('click', async function () {
   const res = await UI.api('PUT', '/api/users/' + encodeURIComponent(USERNAME), {
     username: UI.qs('#u-username').value.trim(),
     usertype: UI.qs('#u-usertype').value,
-    tokenid: UI.qs('#u-tokenid').value.trim(),
     cookies_refresh_interval_days: parseInt(UI.qs('#u-interval').value, 10) || 20,
   });
   if (res.ok) {
@@ -287,7 +284,7 @@ UI.qs('#save-basic').addEventListener('click', async function () {
 });
 
 async function doCheck(kind) {
-  const labels = { user: '检测 tokenid', login: '检测登录状态', risk: '检测账号风险' };
+  const labels = { user: '检测验证码服务', login: '检测登录状态', risk: '检测账号风险' };
   UI.status('#check-status', 'info', (labels[kind] || '检测') + '中…');
   const res = await UI.api('POST', '/api/users/' + encodeURIComponent(USERNAME) + '/check',
     { type: kind }, { silent: true });
@@ -300,10 +297,8 @@ async function doCheck(kind) {
   }
 
   if (kind === 'user') {
-    UI.status('#check-status', 'ok', 'tokenid 验证成功',
-      '有效期：<b>' + UI.escapeHtml(String(d.expire_time || '-')) + '</b>　剩余调用次数：<b>' +
-      UI.escapeHtml(String(d.remaining_calls !== undefined ? d.remaining_calls : '-')) + '</b>');
-    UI.toast('tokenid 验证成功', 'ok');
+    UI.status('#check-status', 'ok', '本地验证码服务正常', '图形验证码由本地 sidecar 自动处理，无需 tokenid。');
+    UI.toast('本地验证码服务正常', 'ok');
     return;
   }
 

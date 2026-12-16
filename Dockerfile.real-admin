@@ -1,0 +1,56 @@
+# 真实执行器管理端镜像（qdjob-real-admin）：独立运行 QDjob 管理端（--mode realadmin）。
+# 只提供执行状态/配置概览与验证码视觉设置页面；不包含调度器、任务执行器、手动执行、
+# 账号登录或旧编辑器模块。依赖只有 Flask + waitress（requirements-reports.txt），
+# 不需要 requests / pycryptodome / 手机登录 / 编辑器依赖。
+ARG PYTHON_BASE=python:3.13-slim
+FROM ${PYTHON_BASE}
+
+WORKDIR /opt/realadmin
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    TZ=Asia/Shanghai
+
+# 仅安装管理端网页所需的最小依赖（与 Dockerfile.reports 相同）。
+COPY requirements-reports.txt ./
+RUN python -m pip install --no-cache-dir --disable-pip-version-check -r requirements-reports.txt
+
+# 白名单复制（保持最小化）：每个源文件都必须在 Dockerfile.real-admin.dockerignore 中放行；
+# 新增运行文件时 COPY 与 dockerignore 必须同步，不要把账号、cookies、.env 或打包产物带进镜像。
+COPY QDjob_editor/app_info.py \
+     QDjob_editor/webui.py \
+     ./
+COPY qdjob_config_file.py ./
+COPY QDjob_editor/webapp/__init__.py \
+     QDjob_editor/webapp/web_auth.py \
+     QDjob_editor/webapp/web_assets.py \
+     QDjob_editor/webapp/web_editor.py \
+     QDjob_editor/webapp/real_admin.py \
+     ./webapp/
+COPY QDjob_editor/core/__init__.py \
+     QDjob_editor/core/web_config.py \
+     QDjob_editor/core/captcha_settings.py \
+     ./core/
+COPY QDjob_editor/runtime/__init__.py \
+     QDjob_editor/runtime/lifecycle.py \
+     QDjob_editor/runtime/local_files.py \
+     QDjob_editor/runtime/execution_status.py \
+     ./runtime/
+COPY QDjob_editor/web_templates/login.html \
+     QDjob_editor/web_templates/real_admin.html \
+     ./web_templates/
+COPY QDjob_editor/web_static/app.js \
+     QDjob_editor/web_static/style.css \
+     QDjob_editor/web_static/real_admin.css \
+     ./web_static/
+
+RUN chmod -R a+rX,go-w /opt/realadmin
+USER 1000:1000
+
+# 构建期导入冒烟：仅加载轻量管理端模块（入口、Web 应用、real_admin 视图、验证码设置纯函数），
+# 不导入调度器、任务执行器、账号登录或手机登录模块。
+RUN ["python", "-c", "import webui, webapp.web_editor, webapp.real_admin, core.captcha_settings"]
+
+# 真实执行器管理端端口（报告 33990 / 独立管理 33991 / 管理端 33992）。
+EXPOSE 33992
+CMD ["python", "webui.py", "--mode", "realadmin", "--host", "0.0.0.0", "--port", "33992", "--workdir", "/state", "--runtime-dir", "/runtime", "--no-browser", "--no-tray"]

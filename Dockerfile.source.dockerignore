@@ -1,0 +1,16 @@
+**
+!QDjob/__init__.py
+!QDjob/main.py
+!QDjob/simulation.py
+!QDjob/task_processor.py
+!QDjob_editor/run_source.py
+!QDjob_editor/core/__init__.py
+!QDjob_editor/core/web_config.py
+!QDjob_editor/runtime/__init__.py
+!QDjob_editor/runtime/cron_rules.py
+!QDjob_editor/runtime/execution.py
+!QDjob_editor/runtime/handover.py
+!QDjob_editor/runtime/local_files.py
+!QDjob_editor/runtime/run_history.py
+!QDjob_editor/runtime/run_reports.py
+!deploy/source-demo.json

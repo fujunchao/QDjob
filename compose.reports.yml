@@ -1,0 +1,64 @@
+name: qdjob-reports
+
+x-common: &common
+  image: ${REPORT_IMAGE:-qdjob-reports:0.2.0}
+  restart: unless-stopped
+  user: "${REPORT_UID:-1000}:${REPORT_GID:-1000}"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+  logging:
+    options: {max-size: 5m, max-file: "3"}
+
+services:
+  collector:
+    <<: *common
+    build:
+      context: .
+      dockerfile: Dockerfile.reports
+    network_mode: none
+    command: [python, collect_reports.py, --log-dir, /input, --database, /history/reports.sqlite3]
+    volumes:
+      - type: bind
+        source: ${REPORT_LOG_DIR:?需要指定上游日志目录}
+        target: /input
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${REPORT_DATA:-./report-data}/history
+        target: /history
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD, python, -c, "import sqlite3,time; row=sqlite3.connect('file:/history/reports.sqlite3?mode=ro',uri=True).execute('select updated from ingestion where id=1').fetchone(); assert row and 0<=time.time()-row[0]<120"]
+      interval: 30s
+      start_period: 10s
+      start_interval: 2s
+      timeout: 5s
+      retries: 3
+  web:
+    <<: *common
+    pull_policy: never
+    environment:
+      QDJOB_REPORT_NETWORKS: ${REPORT_NETWORKS:-}
+    depends_on:
+      collector: {condition: service_healthy}
+    ports:
+      - "${REPORT_BIND:-127.0.0.1}:${REPORT_PORT:-33990}:33990"
+    volumes:
+      - type: bind
+        source: ${REPORT_DATA:-./report-data}/history
+        target: /history
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${REPORT_DATA:-./report-data}/state
+        target: /state
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:33990/api/health',timeout=3).close()"]
+      interval: 30s
+      start_period: 10s
+      start_interval: 2s
+      timeout: 5s
+      retries: 3
