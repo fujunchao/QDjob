@@ -31,7 +31,7 @@ jobs:
           python-version: '3.13'
 
       - name: Install test dependencies
-        run: python -m pip install -r requirements-tests.txt -r requirements-execution-real.txt
+        run: python -m pip install -r requirements-tests.txt -r requirements-execution-real.txt -r captcha_sidecar/requirements.txt
 
       - name: Run unit tests
         run: python -m pytest -q
