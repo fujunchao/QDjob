@@ -202,12 +202,6 @@ jobs:
           sbom: true
           push: true
 
-      - name: Set GHCR package visibility to public
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PACKAGE_NAME: qdjob-${{ matrix.name }}
-        run: gh api --method PUT "/user/packages/container/${PACKAGE_NAME}/visibility" --field visibility=public
-
   github-release:
     name: Create GitHub release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
