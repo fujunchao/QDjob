@@ -407,28 +407,24 @@ class ConfigEditor:
         author_frame = ttk.LabelFrame(self.root, text="项目信息")
         author_frame.pack(padx=10, pady=5, fill="x", expand=False)
 
-        # 使用grid布局排列信息
-        ttk.Label(author_frame, text=f"作者: JaniQuiz      项目: QDjob      版本: {__version__}", font=self.small_font).grid(
+        # 使用grid布局排列项目信息
+        ttk.Label(author_frame, text=f"项目: QDjob 二次开发版      版本: {__version__}", font=self.small_font).grid(
             row=0, column=0, sticky="w", padx=5, pady=2)
-        ttk.Label(author_frame, text="本项目为个人项目，仅供学习交流使用，请勿用于非法用途，如有侵权，请联系删除。", font=self.small_font).grid(
+        ttk.Label(author_frame, text="本项目按 GPL-3.0 许可证开源协作维护，请遵守适用法律与上游服务条款。", font=self.small_font).grid(
             row=1, column=0, sticky="w", padx=5, pady=2)
         
         # 添加声明文本
-        ttk.Label(author_frame, text="图形验证码由本地验证码 sidecar 自动处理，无需 tokenid 或付费服务。", font=self.small_font, ).grid(
+        ttk.Label(author_frame, text="图形验证码由本地验证码 sidecar（辅助容器）处理，视觉接口的使用条件与费用请自行确认。", font=self.small_font, ).grid(
             row=2, column=0, sticky="w", padx=5, pady=2)
 
         # 创建超链接标签
-        github_link = ttk.Label(author_frame, text="GitHub: https://github.com/qdjob/QDjob",
+        github_link = ttk.Label(author_frame, text="GitHub: https://github.com/fujunchao/QDjob/tree/secondary-development",
                             foreground="blue", cursor="hand2", font=self.small_font)
         github_link.grid(row=3, column=0, sticky="w", padx=5, pady=2)
-        
-        telegram_link = ttk.Label(author_frame, text="Telegram: https://t.me/+6xMW_7YK0o1jMDE1",
-                            foreground="blue", cursor="hand2", font=self.small_font)
-        telegram_link.grid(row=3, column=1, sticky="w", padx=5, pady=2)
 
         # 绑定超链接点击事件
         def callback(event):
-            webbrowser.open_new(r"https://github.com/qdjob/QDjob")
+            webbrowser.open_new(r"https://github.com/fujunchao/QDjob/tree/secondary-development")
 
         github_link.bind("<Button-1>", callback)
 

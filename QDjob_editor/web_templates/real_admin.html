@@ -11,8 +11,7 @@
     // 全局配置：app.js 通过 window.APP 自动附带 CSRF Token
     window.APP = {
       csrfToken: "{{ csrf_token }}",
-      version: "{{ version }}",
-      author: "{{ author }}"
+      version: "{{ version }}"
     };
     // 尽早应用主题，避免闪烁（与 base.html 保持一致）
     (function () {
@@ -288,8 +287,8 @@
     </div>
 
     <footer class="footer ra-footer">
-      <span>{{ project }} · 作者 {{ author }} · {{ version }}</span>
-      <span>本项目为个人项目，仅供学习交流使用，请勿用于非法用途。</span>
+      <span>{{ project }} · {{ version }}</span>
+      <span>开源协作维护 · GPL-3.0</span>
     </footer>
   </main>
 

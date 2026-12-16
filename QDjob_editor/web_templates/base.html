@@ -10,8 +10,7 @@
     // 全局配置
     window.APP = {
       csrfToken: "{{ csrf_token }}",
-      version: "{{ version }}",
-      author: "{{ author }}"
+      version: "{{ version }}"
     };
     // 尽早应用主题，避免闪烁
     (function () {
@@ -44,7 +43,7 @@
         <a class="nav-item {{ 'active' if active == 'about' else '' }}" href="{{ url_for('page_about') }}"><span>ℹ️</span>关于</a>
       </nav>
       <div class="sidebar-footer">
-        <div>作者: {{ author }}</div>
+        <div>{{ project }}</div>
         <div>版本: {{ version }}</div>
       </div>
     </aside>
@@ -52,8 +51,8 @@
     <main class="content">
       {% block content %}{% endblock %}
       <footer class="footer">
-        <span>{{ project }} · 作者 {{ author }} · {{ version }}</span>
-        <span>本项目为个人项目，仅供学习交流使用，请勿用于非法用途。</span>
+        <span>{{ project }} · {{ version }}</span>
+        <span>开源协作维护 · GPL-3.0</span>
       </footer>
     </main>
   </div>

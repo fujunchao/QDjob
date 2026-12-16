@@ -435,7 +435,6 @@ def create_app(workdir=None, password=None, *, read_only=True, log_dir=None, rep
             "read_only": read_only,
             "version": app_info.VERSION,
             "asset_version": app.config.get("ASSET_VERSION", app_info.VERSION),
-            "author": app_info.AUTHOR,
             "project": app_info.PROJECT,
             "csrf_token": session.get("csrf_token", ""),
         }

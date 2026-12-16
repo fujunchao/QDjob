@@ -179,7 +179,7 @@ def do_check_login_risk(username):
         name, advice = RISK_LEVELS[ban_id]
     else:
         name = f"未知风控（BanId={ban_raw}）"
-        advice = ("遇到未记录的风控类型。建议把本次检测结果反馈给作者，以便补充处理方案。")
+        advice = "遇到未记录的风控类型，本次检测无法给出自动处理方案。请先停止相关任务并核实账号状态。"
 
     ban_message = conf.get("BanMessage") or ""
     if ban_message:

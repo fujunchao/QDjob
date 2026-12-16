@@ -7,7 +7,7 @@
   <title>登录 · QDjob {{ '运行报告' if read_only else ('独立管理端' if manage_mode|default(false) else ('真实执行器管理端' if realadmin_mode|default(false) else '配置编辑器')) }}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <script>
-    window.APP = { csrfToken: "{{ csrf_token }}", version: "{{ version }}", author: "{{ author }}" };
+    window.APP = { csrfToken: "{{ csrf_token }}", version: "{{ version }}" };
     (function () {
       var t = localStorage.getItem('qdjob-theme') || 'auto';
       document.documentElement.setAttribute('data-theme', t);
@@ -36,7 +36,7 @@
         </div>
         <button class="btn primary" type="submit" id="login-btn" style="width:100%">登录</button>
       </form>
-      <div class="mt-16 muted" style="font-size:12px;text-align:center">{% if read_only %}独立报告端 · 只读模式{% elif manage_mode|default(false) %}独立管理端 · 调度关闭{% elif realadmin_mode|default(false) %}真实执行器管理端 · 调度与执行关闭{% else %}作者 {{ author }} · {{ version }}{% endif %}</div>
+      <div class="mt-16 muted" style="font-size:12px;text-align:center">{% if read_only %}独立报告端 · 只读模式{% elif manage_mode|default(false) %}独立管理端 · 调度关闭{% elif realadmin_mode|default(false) %}真实执行器管理端 · 调度与执行关闭{% else %}{{ project }} · {{ version }}{% endif %}</div>
     </div>
   </div>
   <div class="toast-container" id="toast-container"></div>

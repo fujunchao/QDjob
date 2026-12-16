@@ -169,7 +169,7 @@ def main(argv=None):
         "realadmin": f" QDjob 真实执行器管理端 · 调度关闭  {app_info.VERSION}",
     }[args.mode]
     print(banner)
-    print(f" 作者: {app_info.AUTHOR}    项目: {app_info.PROJECT}")
+    print(f" 项目: {app_info.PROJECT}")
     print(f" 工作目录: {workdir}")
     print(f" 访问地址: {url}")
     print(f" 访问口令: {'已启用' if auth_source != 'none' else '未设置'}")
