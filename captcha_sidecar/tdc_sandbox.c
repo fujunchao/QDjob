@@ -174,7 +174,13 @@ __attribute__((unused)) static void restrict_syscalls(void) {
         DENY_SYSCALL(__NR_fork),
         DENY_SYSCALL(__NR_vfork),
 #ifdef __NR_clone3
-        DENY_SYSCALL(__NR_clone3),
+        /*
+         * glibc falls back from clone3() to clone() only when clone3 returns
+         * ENOSYS. Return that code so the filter below can restrict clone()
+         * to threads while allowing Node/V8's thread pool to start.
+         */
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_clone3, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (ENOSYS & SECCOMP_RET_DATA)),
 #endif
         DENY_SYSCALL(__NR_execve),
 #ifdef __NR_execveat
