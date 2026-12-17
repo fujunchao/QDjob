@@ -276,6 +276,77 @@ def test_uncertain_side_effect_result_is_not_retried():
     assert runner.task_results["每周自动兑换章节卡"]["status"] == "outcome_unknown"
 
 
+def test_ban1_account_runs_only_daily_checkin():
+    calls = []
+    user = SimpleNamespace(
+        tasks={name: True for name in TASK_NAMES},
+        readtime_task_config={"enabled": True},
+    )
+    client = SimpleNamespace(
+        reset_timeout_state=lambda: None,
+        qdsign=lambda: calls.append("签到任务") or {"status": "success", "msg": "已签到"},
+    )
+
+    runner = TaskProcessor(client, user, retry_attempts=1)
+    runner.process_all_tasks(ban_id=1)
+
+    assert calls == ["签到任务"]
+    assert list(runner.task_results) == ["签到任务"]
+
+
+def test_risk_check_preserves_ban_id():
+    client = object.__new__(QidianClient)
+    client._make_sdk_request = lambda *args, **kwargs: {
+        "Result": 0,
+        "Data": {"RiskConf": {"BanId": "1"}},
+    }
+
+    result = client.check_riskstatus()
+
+    assert result["ban_id"] == 1
+    assert result["risk_status"] is True
+
+
+def test_ban1_checkin_solves_captcha_and_retries(monkeypatch):
+    import types
+    from unittest.mock import Mock
+
+    captcha_module = types.ModuleType("Captcha")
+    captcha_module.main = Mock(
+        return_value={"code": 0, "randstr": "rand", "ticket": "ticket"}
+    )
+    monkeypatch.setitem(sys.modules, "Captcha", captcha_module)
+
+    client = object.__new__(QidianClient)
+    client.tokenid = ""
+    client.config = SimpleNamespace(user_agent="test-agent")
+    client._make_qd_request = Mock(side_effect=[
+        {
+            "is_captcha": True,
+            "captcha_data": {
+                "BanId": 1,
+                "CaptchaAId": "198420051",
+                "SessionKey": "session-key",
+            },
+        },
+        {"Result": 0, "Data": {"HasCheckIn": 1}},
+    ])
+
+    result = client.qdsign()
+
+    assert result == {"status": "success", "msg": "签到成功"}
+    assert client._make_qd_request.call_count == 2
+    retry_data = client._make_qd_request.call_args_list[1].kwargs["data"]
+    assert retry_data["banId"] == "1"
+    assert retry_data["captchaTicket"] == "ticket"
+    assert retry_data["captchaRandStr"] == "rand"
+    captcha_module.main.assert_called_once_with(
+        tokenid="",
+        captcha_a_id="198420051",
+        user_agent="test-agent",
+    )
+
+
 def test_chapter_card_exchange_connection_failure_is_reported_as_uncertain():
     client = object.__new__(QidianClient)
     calls = []

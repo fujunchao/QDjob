@@ -4,7 +4,7 @@
 WebUI 与 GUI 共享同一份项目信息。
 """
 
-VERSION = "v1.4.6-secondary"
+VERSION = "v1.4.7-secondary"
 PROJECT = "QDjob 二次开发版"
 
 GITHUB_URL = "https://github.com/fujunchao/QDjob/tree/secondary-development"

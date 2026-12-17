@@ -17,6 +17,8 @@
 | 验证码 | 不需要 | 本地 sidecar `qdjob-tcap-shim`（默认随项目启动） |
 | 快照模式 | `mode: simulation` | `mode: executable`，并带 `runner` 标识 |
 
+真实执行器会在每个账号的任务批次前检测福利中心风控等级。检测到 `BanId=1` 时，该账号只运行每日签到并跳过其余任务，账号配置中的“签到任务”开关仍然生效。若签到接口返回项目支持的验证码题型，会通过本地验证码 sidecar 尝试处理，无需旧版 `tokenid`。设备环境风控本身仍可能导致签到失败。`BanId=2` 与无风控账号继续按各自任务开关执行。
+
 ## 文件
 
 | 文件 | 作用 |
@@ -51,7 +53,7 @@
 python -I -B /opt/execution/runtime/runner.py manifest \
     --artifact-root /opt/qdjob \
     --cwd /app \
-    --version v1.4.6-secondary \
+    --version v1.4.7-secondary \
     --argv '["/usr/local/bin/python","-I","-B","-X","utf8","/opt/qdjob/QDjob/main.py"]' \
     --env QDJOB_TCAP_BASE=https://127.0.0.1 \
     --env REQUESTS_CA_BUNDLE=/certs/ca-bundle.pem \
@@ -152,7 +154,7 @@ real_compose ps
 real_control status
 ```
 
-首次启动的预期：两个容器均为 `healthy`；`status` 返回 `ok: true`、`mode: "executable"`、`state: "paused"`、`plan` 等于计划、`runner` 为 `{"kind":"candidate","version":"v1.4.6-secondary","artifact_sha256":"<64 位 hex>"}`，`execution.state` 为 `idle`。若还没有 `.qdjob_schedule_disabled`，`issues` 含 `legacy_enabled`，属于预期保护。
+首次启动的预期：两个容器均为 `healthy`；`status` 返回 `ok: true`、`mode: "executable"`、`state: "paused"`、`plan` 等于计划、`runner` 为 `{"kind":"candidate","version":"v1.4.7-secondary","artifact_sha256":"<64 位 hex>"}`，`execution.state` 为 `idle`。若还没有 `.qdjob_schedule_disabled`，`issues` 含 `legacy_enabled`，属于预期保护。
 
 健康检查 `python execution_service.py health --workdir /state` 只核对实例锁与 30 秒内的心跳，不占用控制通道，也不代表调度已激活或上次执行成功。
 

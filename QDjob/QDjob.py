@@ -14,7 +14,7 @@ from push import *
 from logger import LoggerManager
 from logger import DEFAULT_LOG_RETENTION
 
-__version__ = 'v1.4.6-secondary'
+__version__ = 'v1.4.7-secondary'
 
 # 配置常量
 CONFIG_FILE = 'config.json'
@@ -685,7 +685,8 @@ class QidianClient:
 
         return self._handle_response(response, "sdk类型请求失败")
     
-    def _solve_captcha(self, captcha_data: dict) -> Optional[dict]:
+    def _solve_captcha(self, captcha_data: dict,
+                       allowed_ban_ids=(2,)) -> Optional[dict]:
         """
         解决验证码的核心方法
         :param captcha_data: 从API返回的RiskConf数据
@@ -693,13 +694,13 @@ class QidianClient:
         """
         ban_id = captcha_data.get('BanId', 0)
         
-        # 检查BanId是否为2
+        # 默认只处理验证码风控。签到调用可额外允许 BanId=1。
         try:
             ban_id = int(ban_id)
         except (TypeError, ValueError):
             ban_id = 0
         
-        if ban_id != 2:
+        if ban_id not in allowed_ban_ids:
             logger.error(f"非预料的BanId: {ban_id}，可能是设备风控或其他原因")
             return False
         
@@ -1077,7 +1078,7 @@ class QidianClient:
             logger.error(f"登录检测异常: {e}")
             return None
 
-    def check_riskstatus(self) -> Optional[str]:
+    def check_riskstatus(self) -> Dict[str, Any]:
         """检查福利中心风险状态"""
         url = 'https://h5.if.qidian.com/argus/api/v1/common/risk/check'
         params = {
@@ -1090,13 +1091,23 @@ class QidianClient:
         if result.get("status", 200)==401 and result.get("error", "") == "Unauthorized":
             login_status = False
 
-        # 检测风险状态
+        # 检测风险状态并保留 BanId，供主流程决定该账号执行哪些任务。
         risk_status = False
+        ban_id = 0
         if result.get('Result') == 0 or result.get('Result') == "0":
-            if result.get('Data', {}).get('RiskConf'):
+            risk_conf = (result.get('Data') or {}).get('RiskConf') or {}
+            if risk_conf:
                 risk_status = True
+                try:
+                    ban_id = int(risk_conf.get('BanId', 0))
+                except (TypeError, ValueError):
+                    ban_id = 0
 
-        return {'login_status': login_status, 'risk_status': risk_status}
+        return {
+            'login_status': login_status,
+            'risk_status': risk_status,
+            'ban_id': ban_id,
+        }
         
 
     def qdsign(self) -> dict:
@@ -1113,7 +1124,15 @@ class QidianClient:
                 'seccode': '',
             }
             
-            result = self._make_qd_request(url, data=data, method='POST')
+            result = self._finish_watch_with_captcha(
+                url,
+                data,
+                sign_type='qd',
+                allowed_ban_ids=(1, 2),
+            )
+
+            if isinstance(result, dict) and result.get('status') in ('captcha', 'captcha_failed'):
+                return result
 
             # 检测登录状态
             if result.get("status", 200)==401 and result.get("error", "") == "Unauthorized":
@@ -1191,7 +1210,8 @@ class QidianClient:
     def _finish_watch_with_captcha(self, url: str, data: dict,
                                    sign_type: str = 'qd',
                                    extra_headers: Optional[Dict[str, str]] = None,
-                                   max_captcha_attempts: int = 3) -> Dict[str, Any]:
+                                   max_captcha_attempts: int = 3,
+                                   allowed_ban_ids=(2,)) -> Dict[str, Any]:
         """发送 finishWatch 请求，触发验证码时保留 taskId/gradientLevel 等原始参数"""
         captcha_attempt = 0
         captcha_solution = None
@@ -1217,11 +1237,13 @@ class QidianClient:
                 result = self._make_qd_request(url, data=request_data, method='POST', extra_headers=extra_headers)
 
             if result.get('is_captcha'):
-
                 captcha_attempt += 1
                 captcha_data = result['captcha_data']
-                logger.info(f"第{captcha_attempt}次尝试处理广告·加点验证码...")
-                captcha_solution = self._solve_captcha(captcha_data)
+                logger.info(f"第{captcha_attempt}次尝试处理验证码...")
+                captcha_solution = self._solve_captcha(
+                    captcha_data,
+                    allowed_ban_ids=allowed_ban_ids,
+                )
 
                 if captcha_solution is False:
                     return {
@@ -2605,6 +2627,7 @@ class MainApp:
                     continue
                 login_status = WelfareStatus.get('login_status', True)
                 risk_status = WelfareStatus.get('risk_status', False)
+                ban_id = WelfareStatus.get('ban_id', 0)
                 if not login_status:
                     logger.warning(f"用户[{user.username}]福利中心登录失效，尝试刷新cookies")
                     is_success, refresh_msg = client.update_cookies()
@@ -2620,13 +2643,17 @@ class MainApp:
                     WelfareStatus = client.check_riskstatus()
                     login_status = WelfareStatus.get('login_status', True)
                     risk_status = WelfareStatus.get('risk_status', False)
+                    ban_id = WelfareStatus.get('ban_id', 0)
                     if not login_status:
                         logger.warning(f"用户[{user.username}]刷新cookies后福利中心仍登录失效，跳过该用户执行下一个用户")
                         continue
                     logger.info(f"用户[{user.username}]刷新cookies后福利中心登录状态恢复正常")
 
                 if risk_status:
-                    logger.warning(f"用户[{user.username}]福利中心触发风控，后续任务执行可能会出现问题")
+                    logger.warning(
+                        f"用户[{user.username}]福利中心触发风控（BanId={ban_id}），"
+                        "将按风控等级限制任务执行"
+                    )
 
 
                 # # 检查账号ptlogin登录状态，这个更彻底
@@ -2686,7 +2713,7 @@ class MainApp:
                 
                 # 处理任务
                 processor = TaskProcessor(client, user, retry_attempts)
-                results = processor.process_all_tasks()
+                results = processor.process_all_tasks(ban_id=ban_id)
                 
                 # 发送通知
                 self._send_notification(user, results)

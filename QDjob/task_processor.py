@@ -134,12 +134,18 @@ class TaskProcessor:
             'timestamp': time.strftime('%Y-%m-%d %H:%M:%S')
         }
 
-    def process_all_tasks(self, *, day: date | None = None) -> dict:
+    def process_all_tasks(self, *, day: date | None = None, ban_id: int = 0) -> dict:
         """指定日期仅供离线演练使用，实际运行以进程本地日期为准。"""
+        if ban_id == 1:
+            logger.info("BanId=1账号仅执行签到任务")
+            task_methods = (("签到任务", TASK_METHODS["签到任务"]),)
+        else:
+            task_methods = TASK_METHODS.items()
+
         sunday = (day or date.today()).weekday() == 6
         if not sunday:
             logger.info("非周日，不执行每周自动兑换章节卡任务")
-        for task_name, method in TASK_METHODS.items():
+        for task_name, method in task_methods:
             if task_name == "阅读时长上报" and not self.user.readtime_task_config:
                 continue
             if task_name == "每周自动兑换章节卡" and not sunday:

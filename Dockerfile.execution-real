@@ -11,7 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     TZ=Asia/Shanghai
 
 # manifest 中展示的二开执行器版本；可在构建时用 --build-arg 覆盖。
-ARG QDJOB_VERSION=v1.4.6-secondary
+ARG QDJOB_VERSION=v1.4.7-secondary
 # 默认使用官方 PyPI；受限网络可在构建时覆盖为镜像源。
 ARG PIP_INDEX_URL=https://pypi.org/simple
 
